@@ -19,7 +19,11 @@ export async function GET(req: NextRequest) {
 
   if (date)     query = query.eq('quiz_date', date);
   if (status)   query = query.eq('status', status);
-  if (category) query = query.eq('category', category);
+  if (category === 'Gospel' || category === 'NT-Gospel') {
+    query = query.in('category', ['Gospel', 'NT-Gospel']);
+  } else if (category) {
+    query = query.eq('category', category);
+  }
 
   const { data, error } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

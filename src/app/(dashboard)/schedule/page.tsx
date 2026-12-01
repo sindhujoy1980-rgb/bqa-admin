@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Sparkles, CheckCircle2, Clock, Send, Loader2, BookOpen, Trash2, Pencil, RefreshCw } from 'lucide-react';
+import { useEffect, useState, useCallback } from 'react';
+import { ChevronLeft, ChevronRight, Sparkles, CheckCircle2, Clock, Send, Loader2, BookOpen, Trash2, Pencil, RefreshCw, Ban } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isToday, getDay, addMonths, subMonths } from 'date-fns';
 import { useRouter } from 'next/navigation';
@@ -9,16 +9,19 @@ import type { BqaQuestion } from '@/lib/supabase';
 
 type DailyReading = {
   liturgical_day: string;
-  first_reading_ref: string;
-  first_reading_text: string;
-  gospel_ref: string;
-  gospel_text: string;
-  reflection_hi: string;
-  reflection_en: string;
+  gospel?: string;
+  gospel_ref?: string;
+  gospel_text?: string;
+  gospel_theme?: string;
+  reflection_en?: string;
 };
 
 type Quiz = {
-  quiz_date: string; published: boolean; published_at: string | null;
+  quiz_date: string;
+  published: boolean;
+  published_at: string | null;
+  sent?: boolean;
+  sent_at?: string | null;
   question_stats: { pending: number; approved: number; rejected: number };
 };
 
@@ -34,15 +37,11 @@ const STATUS_COLORS: Record<string, string> = {
   published: '#10b981', ready: '#6366f1', pending: '#f59e0b', empty: 'transparent',
 };
 
-const CATEGORY_BADGE: Record<string, string> = {
-  'First Reading': 'badge-first', 'Second Reading': 'badge-second', 'Gospel': 'badge-gospel',
-  OT: 'badge-first', 'NT-Gospel': 'badge-gospel', 'NT-Other': 'badge-second',
-};
-
 export default function SchedulePage() {
   const router = useRouter();
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [quizzes, setQuizzes]           = useState<Quiz[]>([]);
+  const [todayStr, setTodayStr]         = useState(() => new Date().toISOString().split('T')[0]);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dateQuestions, setDateQuestions] = useState<BqaQuestion[]>([]);
   const [loading, setLoading]           = useState(false);
@@ -55,13 +54,17 @@ export default function SchedulePage() {
 
   const monthStr = format(currentMonth, 'yyyy-MM');
 
-  const fetchMonthQuizzes = async () => {
+  const fetchMonthQuizzes = useCallback(async () => {
     const r = await fetch(`/api/quizzes?month=${monthStr}`);
     const d = await r.json();
     setQuizzes(d.data || []);
-  };
+    if (d.today) setTodayStr(d.today);
+  }, [monthStr]);
 
-  useEffect(() => { fetchMonthQuizzes(); }, [monthStr]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void fetchMonthQuizzes(); }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchMonthQuizzes]);
 
   const quizMap = Object.fromEntries(quizzes.map(q => [q.quiz_date, q]));
 
@@ -83,18 +86,30 @@ export default function SchedulePage() {
   const handlePublish = async () => {
     if (!selectedDate) return;
     setPublishing(true);
-    const res  = await fetch(`/api/quizzes/${selectedDate}/publish`, { method: 'POST' });
-    const data = await res.json();
-    if (res.ok) {
-      toast.success(`Quiz published for ${selectedDate} 🎉`);
-      fetchMonthQuizzes();
-    } else {
-      toast.error(data.error || 'Publish failed');
+    try {
+      const res  = await fetch(`/api/quizzes/${selectedDate}/publish`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        if (data.broadcast?.scheduled) {
+          toast.success(`Quiz scheduled for ${selectedDate}`);
+        } else if (data.broadcast?.alreadySent) {
+          toast.success('Quiz published (WhatsApp already sent today)');
+        } else if (data.broadcast?.error) {
+          toast.error(`Published, but broadcast had an issue: ${data.broadcast.error}`);
+        } else {
+          toast.success(`Quiz published & sent to ${data.broadcast?.sent ?? 0} user(s)!`);
+        }
+        await fetchMonthQuizzes();
+        await fetchDayQuestions(selectedDate);
+      } else {
+        toast.error(data.error || 'Publish failed');
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Network error');
     }
     setPublishing(false);
   };
 
-  // Generate question for the first time
   const handleGenerate = async () => {
     if (!selectedDate) return;
     setGenerating(true);
@@ -109,7 +124,6 @@ export default function SchedulePage() {
       fetchDayQuestions(selectedDate);
       fetchMonthQuizzes();
     } else if (res.status === 409) {
-      // Question already exists — prompt to regenerate instead
       toast.dismiss(t);
       toast('Question already exists. Use "Regenerate" to replace it.', { icon: '💡' });
     } else {
@@ -118,7 +132,6 @@ export default function SchedulePage() {
     setGenerating(false);
   };
 
-  // Force-regenerate (overwrites existing)
   const handleRegenerate = async () => {
     if (!selectedDate) return;
     setRegenerating(true);
@@ -139,14 +152,19 @@ export default function SchedulePage() {
   };
 
   const handleSendQuiz = async () => {
+    if (!selectedDate) return;
     setSending(true);
     const t = toast.loading('Sending quiz via WhatsApp…');
     try {
-      const res = await fetch('/api/send-quiz', { method: 'POST' });
+      const res = await fetch('/api/send-quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: selectedDate }),
+      });
       const raw = await res.text();
-      let data: any;
+      let data: { sent?: number; failed?: number; error?: string };
       try {
-        data = JSON.parse(raw);
+        data = JSON.parse(raw) as { sent?: number; failed?: number; error?: string };
       } catch {
         toast.error(`Server error (${res.status}): ${raw.slice(0, 80)}`, { id: t });
         setSending(false);
@@ -155,11 +173,16 @@ export default function SchedulePage() {
 
       if (res.ok) {
         toast.success(`✅ Sent to ${data.sent} user(s)! Failed: ${data.failed}`, { id: t, duration: 5000 });
+        await fetchMonthQuizzes();
+        await fetchDayQuestions(selectedDate);
       } else {
         toast.error(data.error || 'Send failed', { id: t });
+        if (res.status === 409) {
+          await fetchMonthQuizzes();
+        }
       }
-    } catch (err: any) {
-      toast.error(err.message || 'Network error', { id: t });
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Network error', { id: t });
     }
     setSending(false);
   };
@@ -186,20 +209,24 @@ export default function SchedulePage() {
   const startPad   = getDay(monthStart);
   const selectedQuiz = selectedDate ? quizMap[selectedDate] : null;
 
-  // The Gospel question for today (slot=1 preferred, else any)
-  const gospelQ = dateQuestions.find(q => q.slot === 1) || dateQuestions[0] || null;
+  const isPastDate    = Boolean(selectedDate && selectedDate < todayStr);
+  const isTodayDate   = Boolean(selectedDate && selectedDate === todayStr);
+  const isFutureDate  = Boolean(selectedDate && selectedDate > todayStr);
+  const isAlreadySent = Boolean(selectedQuiz?.sent);
+
+  const gospelRef = dayReadings?.gospel_ref || dayReadings?.gospel;
+  const questionCount = dateQuestions.length;
 
   return (
     <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
       <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 6 }}>Quiz Schedule</h1>
       <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 28 }}>
-        Manage and publish daily Gospel quizzes. Click a date to view or generate a question.
+        Manage and publish daily Gospel quizzes. Click a date to view or manage its Gospel questions.
       </p>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 420px', gap: 24, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 440px', gap: 24, alignItems: 'start' }}>
         {/* Calendar */}
         <div className="glass-card" style={{ padding: 24 }}>
-          {/* Month nav */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
             <button className="btn-ghost" onClick={() => setCurrentMonth(m => subMonths(m, 1))}>
               <ChevronLeft size={16} />
@@ -210,9 +237,8 @@ export default function SchedulePage() {
             </button>
           </div>
 
-          {/* Legend */}
           <div style={{ display: 'flex', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
-            {[['published','Published'],['ready','Question Ready'],['empty','No Question']].map(([s, l]) => (
+            {[['published','Published / Sent'],['ready','Question Ready'],['empty','No Question']].map(([s, l]) => (
               <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>
                 <div style={{ width: 10, height: 10, borderRadius: 3, background: STATUS_COLORS[s] || 'rgba(255,255,255,0.1)', border: s === 'empty' ? '1px solid rgba(255,255,255,0.1)' : 'none' }} />
                 {l}
@@ -220,14 +246,12 @@ export default function SchedulePage() {
             ))}
           </div>
 
-          {/* Day headers */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, marginBottom: 8 }}>
             {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => (
               <div key={d} style={{ textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', padding: '4px 0' }}>{d}</div>
             ))}
           </div>
 
-          {/* Day grid */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
             {Array.from({ length: startPad }).map((_, i) => <div key={`pad-${i}`} />)}
             {days.map(day => {
@@ -268,37 +292,44 @@ export default function SchedulePage() {
           {selectedDate ? (
             <div className="glass-card" style={{ padding: 22 }}>
               <div style={{ marginBottom: 16 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', marginBottom: 4 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>
                   {format(new Date(selectedDate + 'T00:00:00'), 'EEEE, MMMM d yyyy')}
                 </div>
-                {selectedQuiz && (
-                  <span className={`badge ${selectedQuiz.published ? 'badge-approved' : 'badge-pending'}`}>
-                    {selectedQuiz.published ? '✅ Published' : '⏳ Draft'}
-                  </span>
-                )}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {selectedQuiz && (
+                    <span className={`badge ${selectedQuiz.published ? 'badge-approved' : 'badge-pending'}`}>
+                      {selectedQuiz.published ? '✅ Published' : '⏳ Draft'}
+                    </span>
+                  )}
+                  {isAlreadySent && (
+                    <span className="badge badge-approved">📩 WhatsApp Sent</span>
+                  )}
+                  {isPastDate && (
+                    <span className="badge badge-rejected">Past Date</span>
+                  )}
+                </div>
               </div>
 
-              {/* Readings Preview */}
-              {dayReadings && (
+              {/* Gospel Reading Preview — Gospel only */}
+              {dayReadings && (gospelRef || dayReadings.liturgical_day) && (
                 <div style={{ marginBottom: 16, borderRadius: 10, border: '1px solid rgba(99,102,241,0.2)', background: 'rgba(99,102,241,0.05)', padding: '14px 16px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, color: 'var(--indigo)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    <BookOpen size={13} /> Today's Readings
+                    <BookOpen size={13} /> Gospel Reading
                   </div>
                   {dayReadings.liturgical_day && (
                     <div style={{ fontSize: 11.5, color: 'var(--text)', fontWeight: 600, marginBottom: 8 }}>✝️ {dayReadings.liturgical_day}</div>
                   )}
-                  {dayReadings.gospel_ref && (
+                  {gospelRef && (
                     <div style={{ marginBottom: 6 }}>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 700, marginBottom: 2 }}>✝️ GOSPEL — {dayReadings.gospel_ref}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.5, fontStyle: 'italic' }}>
-                        {dayReadings.gospel_text?.slice(0, 200)}{(dayReadings.gospel_text?.length || 0) > 200 ? '…' : ''}
-                      </div>
-                    </div>
-                  )}
-                  {dayReadings.reflection_en && (
-                    <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 8, marginTop: 4 }}>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 700, marginBottom: 4 }}>🙏 REFLECTION</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.6 }}>{dayReadings.reflection_en}</div>
+                      <div style={{ fontSize: 11, color: '#60a5fa', fontWeight: 700, marginBottom: 2 }}>✝️ GOSPEL — {gospelRef}</div>
+                      {dayReadings.gospel_theme && (
+                        <div style={{ fontSize: 11.5, color: 'var(--text-sub)', marginBottom: 4 }}>{dayReadings.gospel_theme}</div>
+                      )}
+                      {dayReadings.gospel_text && (
+                        <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.5, fontStyle: 'italic' }}>
+                          {dayReadings.gospel_text.slice(0, 200)}{dayReadings.gospel_text.length > 200 ? '…' : ''}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -309,137 +340,150 @@ export default function SchedulePage() {
                 <div style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)' }}>
                   <Loader2 size={20} style={{ animation: 'spin 1s linear infinite' }} />
                 </div>
-              ) : gospelQ ? (
+              ) : questionCount > 0 ? (
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 12, fontWeight: 700, color: 'var(--indigo)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    <BookOpen size={13} /> Today's Gospel Question
+                    <BookOpen size={13} /> Gospel Questions ({questionCount})
                   </div>
 
-                  <div style={{ padding: '14px 16px', borderRadius: 10, background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.15)', marginBottom: 10 }}>
-                    {/* Status + category badges */}
-                    <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-                      <span className={`badge ${CATEGORY_BADGE[gospelQ.category] || 'badge-gospel'}`} style={{ fontSize: 10 }}>
-                        ✝️ {gospelQ.category}
-                      </span>
-                      <span className={`badge badge-${gospelQ.status}`} style={{ fontSize: 10 }}>
-                        {gospelQ.status === 'pending' ? '⏳ Pending' : gospelQ.status === 'approved' ? '✅ Approved' : '✕ Rejected'}
-                      </span>
-                      {gospelQ.verse_reference && (
-                        <span style={{ fontSize: 10, color: 'var(--amber)', fontWeight: 600, marginLeft: 'auto' }}>
-                          📖 {gospelQ.verse_reference}
-                        </span>
-                      )}
-                    </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
+                    {dateQuestions.map(q => (
+                      <div key={q.id} style={{ padding: '12px 14px', borderRadius: 10, background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.15)' }}>
+                        <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span className="badge badge-gospel" style={{ fontSize: 10 }}>
+                            ✝️ Q{q.slot} · Gospel
+                          </span>
+                          <span className={`badge badge-${q.status}`} style={{ fontSize: 10 }}>
+                            {q.status === 'pending' ? '⏳ Pending' : q.status === 'approved' ? '✅ Approved' : '✕ Rejected'}
+                          </span>
+                          {q.verse_reference && (
+                            <span style={{ fontSize: 10, color: 'var(--amber)', fontWeight: 600, marginLeft: 'auto' }}>
+                              📖 {q.verse_reference}
+                            </span>
+                          )}
+                        </div>
 
-                    {/* Hindi question */}
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text)', lineHeight: 1.65, marginBottom: 10, fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif' }}>
-                      {gospelQ.question_text}
-                    </div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', lineHeight: 1.6, marginBottom: 8, fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif' }}>
+                          {q.question_text}
+                        </div>
 
-                    {/* English question */}
-                    {gospelQ.english_question && (
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', fontStyle: 'italic', marginBottom: 10 }}>
-                        {gospelQ.english_question}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
+                          {(['A','B','C','D'] as const).map(opt => {
+                            const text = q[`option_${opt.toLowerCase()}` as keyof BqaQuestion] as string;
+                            const isCorrect = q.correct_answer === opt;
+                            return (
+                              <div key={opt} style={{
+                                padding: '6px 8px', borderRadius: 7, fontSize: 11,
+                                background: isCorrect ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.03)',
+                                border: `1px solid ${isCorrect ? 'rgba(16,185,129,0.3)' : 'rgba(255,255,255,0.06)'}`,
+                                color: isCorrect ? '#10b981' : 'var(--text-sub)', fontWeight: isCorrect ? 700 : 400,
+                                display: 'flex', gap: 5, alignItems: 'flex-start',
+                                fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
+                              }}>
+                                <span style={{ fontWeight: 700, minWidth: 13, color: isCorrect ? '#10b981' : 'var(--text-muted)' }}>{opt}.</span>
+                                {text}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <button className="btn-ghost" onClick={() => router.push(`/questions/${q.id}`)} style={{ fontSize: 11, padding: '4px 10px' }}>
+                            <Pencil size={11} /> Edit Q{q.slot}
+                          </button>
+                        </div>
                       </div>
-                    )}
-
-                    {/* Options */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 10 }}>
-                      {(['A','B','C','D'] as const).map(opt => {
-                        const text = gospelQ[`option_${opt.toLowerCase()}` as keyof BqaQuestion] as string;
-                        const isCorrect = gospelQ.correct_answer === opt;
-                        return (
-                          <div key={opt} style={{
-                            padding: '7px 10px', borderRadius: 7, fontSize: 11.5,
-                            background: isCorrect ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.03)',
-                            border: `1px solid ${isCorrect ? 'rgba(16,185,129,0.3)' : 'rgba(255,255,255,0.06)'}`,
-                            color: isCorrect ? '#10b981' : 'var(--text-sub)', fontWeight: isCorrect ? 700 : 400,
-                            display: 'flex', gap: 6, alignItems: 'flex-start',
-                            fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
-                          }}>
-                            <span style={{ fontWeight: 700, minWidth: 14, color: isCorrect ? '#10b981' : 'var(--text-muted)', fontSize: 11 }}>{opt}.</span>
-                            {text}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Explanation */}
-                    {gospelQ.explanation && (
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.6, fontFamily: '"Noto Sans Devanagari", sans-serif', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 8 }}>
-                        💡 {gospelQ.explanation}
-                      </div>
-                    )}
+                    ))}
                   </div>
 
-                  {/* Per-question actions */}
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn-ghost" onClick={() => router.push(`/questions/${gospelQ.id}`)} style={{ fontSize: 12, flex: 1, justifyContent: 'center' }}>
-                      <Pencil size={12} /> Edit Question
-                    </button>
-                    <button className="btn-ghost" onClick={handleRegenerate} disabled={regenerating} style={{ fontSize: 12, flex: 1, justifyContent: 'center', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.3)' }}>
+                  {!isPastDate && !isAlreadySent && (
+                    <button className="btn-ghost" onClick={handleRegenerate} disabled={regenerating}
+                      style={{ width: '100%', fontSize: 12, justifyContent: 'center', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.3)' }}>
                       {regenerating ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <RefreshCw size={12} />}
                       Regenerate
                     </button>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <div style={{ textAlign: 'center', padding: '20px 0', color: 'var(--text-muted)', fontSize: 13, marginBottom: 12 }}>
                   <BookOpen size={28} style={{ marginBottom: 8, opacity: 0.3 }} />
                   <p>No question generated yet.</p>
-                  <p style={{ fontSize: 11, marginTop: 4 }}>Click &quot;Generate Question&quot; below.</p>
                 </div>
               )}
 
               {/* Main actions */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-                {/* Generate (only if no question exists) */}
-                {!gospelQ && (
-                  <button onClick={handleGenerate} disabled={generating} className="btn-primary" style={{ justifyContent: 'center' }}>
-                    {generating ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Sparkles size={14} />}
-                    Generate Gospel Question
-                  </button>
-                )}
-
-                {/* Publish */}
-                {!selectedQuiz?.published && (
-                  <button onClick={handlePublish}
-                    disabled={publishing || (selectedQuiz?.question_stats?.pending ?? 0) + (selectedQuiz?.question_stats?.approved ?? 0) < 1}
-                    className="btn-primary" style={{ justifyContent: 'center' }}>
-                    {publishing ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
-                    Publish Quiz
-                  </button>
-                )}
-
-                {selectedQuiz?.published && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', color: '#10b981', fontSize: 13, fontWeight: 600 }}>
-                    <CheckCircle2 size={15} /> Published
-                    {selectedQuiz.published_at && (
-                      <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>
-                        {format(new Date(selectedQuiz.published_at), 'MMM d, HH:mm')}
-                      </span>
-                    )}
+                {isPastDate ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(148,163,184,0.08)', border: '1px solid rgba(148,163,184,0.18)', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                    <Ban size={14} style={{ flexShrink: 0 }} />
+                    Past date — publishing and WhatsApp sending are disabled.
                   </div>
-                )}
+                ) : (
+                  <>
+                    {questionCount === 0 && (
+                      <button onClick={handleGenerate} disabled={generating} className="btn-primary" style={{ justifyContent: 'center' }}>
+                        {generating ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Sparkles size={14} />}
+                        Generate Gospel Question
+                      </button>
+                    )}
 
-                {/* Send WhatsApp Now */}
-                <button onClick={handleSendQuiz} disabled={sending} className="btn-ghost"
-                  style={{ justifyContent: 'center', fontSize: 13, borderColor: 'rgba(99,102,241,0.3)' }}>
-                  {sending ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
-                  Send WhatsApp Now
-                </button>
+                    {/* Publish / Schedule */}
+                    {!selectedQuiz?.published && !isAlreadySent && (
+                      <button onClick={handlePublish}
+                        disabled={publishing || questionCount < 1}
+                        className="btn-primary" style={{ justifyContent: 'center' }}>
+                        {publishing ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
+                        {isFutureDate ? 'Schedule Quiz' : "Publish & Send Today's Quiz"}
+                      </button>
+                    )}
 
-                {/* Clear All */}
-                <button onClick={handleClearAll} disabled={clearingAll || !gospelQ} className="btn-ghost"
-                  style={{ justifyContent: 'center', fontSize: 13, color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
-                  {clearingAll ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Trash2 size={13} />}
-                  Clear All Questions
-                </button>
+                    {selectedQuiz?.published && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.1)', color: '#10b981', fontSize: 13, fontWeight: 600 }}>
+                        <CheckCircle2 size={15} /> Published
+                        {selectedQuiz.published_at && (
+                          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>
+                            {format(new Date(selectedQuiz.published_at), 'MMM d, HH:mm')}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
-                {((selectedQuiz?.question_stats?.pending ?? 0) + (selectedQuiz?.question_stats?.approved ?? 0)) < 1 && !selectedQuiz?.published && (
-                  <p style={{ fontSize: 11.5, color: 'var(--amber)', textAlign: 'center' }}>
-                    Generate a question first to publish
-                  </p>
+                    {/* WhatsApp send button — ONLY on today's date AND ONLY if not already sent */}
+                    {isTodayDate && (
+                      isAlreadySent ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.22)', color: '#10b981', fontSize: 12.5, fontWeight: 600 }}>
+                          <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                          WhatsApp message already sent today. Cannot resend.
+                        </div>
+                      ) : (
+                        <button onClick={handleSendQuiz} disabled={sending || questionCount < 1} className="btn-ghost"
+                          style={{ justifyContent: 'center', fontSize: 13, borderColor: 'rgba(99,102,241,0.3)' }}>
+                          {sending ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
+                          Send WhatsApp Now
+                        </button>
+                      )
+                    )}
+
+                    {isFutureDate && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
+                        WhatsApp messages can only be sent on {selectedDate}.
+                      </div>
+                    )}
+
+                    {!isAlreadySent && questionCount > 0 && (
+                      <button onClick={handleClearAll} disabled={clearingAll} className="btn-ghost"
+                        style={{ justifyContent: 'center', fontSize: 13, color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
+                        {clearingAll ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Trash2 size={13} />}
+                        Clear All Questions
+                      </button>
+                    )}
+
+                    {questionCount < 1 && !selectedQuiz?.published && (
+                      <p style={{ fontSize: 11.5, color: 'var(--amber)', textAlign: 'center' }}>
+                        Generate a question first to publish
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </div>

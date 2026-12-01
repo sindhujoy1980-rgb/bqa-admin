@@ -18,18 +18,36 @@ export async function GET() {
   ] = await Promise.all([
     supabaseAdmin.from('users').select('*', { count: 'exact', head: true }),
     supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).eq('status', 'active'),
-    supabaseAdmin.from('questions').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
+    supabaseAdmin.from('questions').select('*', { count: 'exact', head: true }).eq('status', 'pending').in('category', ['Gospel', 'NT-Gospel']),
     supabaseAdmin.from('scores').select('score, percentage').eq('quiz_date', today),
     supabaseAdmin.from('quizzes').select('*').order('quiz_date', { ascending: false }).limit(7),
-    supabaseAdmin.from('questions').select('quiz_date, status').gte('quiz_date', today).limit(20),
+    supabaseAdmin.from('questions').select('quiz_date, status').gte('quiz_date', today).in('category', ['Gospel', 'NT-Gospel']).limit(30),
   ]);
+
+  const quizDates = (recentQuizzes || []).map(q => q.quiz_date);
+  const statusMap: Record<string, { pending: number; approved: number; rejected: number }> = {};
+  if (quizDates.length > 0) {
+    const { data: qCounts } = await supabaseAdmin
+      .from('questions')
+      .select('quiz_date, status')
+      .in('quiz_date', quizDates);
+    for (const q of qCounts || []) {
+      if (!statusMap[q.quiz_date]) statusMap[q.quiz_date] = { pending: 0, approved: 0, rejected: 0 };
+      statusMap[q.quiz_date][q.status as 'pending' | 'approved' | 'rejected']++;
+    }
+  }
+
+  const enrichedQuizzes = (recentQuizzes || []).map(q => ({
+    ...q,
+    question_stats: statusMap[q.quiz_date] || { pending: 0, approved: 0, rejected: 0 },
+  }));
 
   const todayParticipants = todayScores?.length ?? 0;
   const avgScore = todayScores?.length
     ? (todayScores.reduce((s, r) => s + Number(r.score), 0) / todayScores.length).toFixed(2)
     : '0';
-  const perfectScores = todayScores?.filter(s => s.score === 3).length ?? 0;
-  const publishedThisWeek = (recentQuizzes || []).filter(q => q.published).length;
+  const perfectScores = todayScores?.filter(s => Number(s.score) >= 3).length ?? 0;
+  const publishedThisWeek = enrichedQuizzes.filter(q => q.published).length;
 
   return NextResponse.json({
     totalUsers: totalUsers ?? 0,
@@ -39,7 +57,7 @@ export async function GET() {
     avgScore,
     perfectScores,
     publishedThisWeek,
-    recentQuizzes: recentQuizzes ?? [],
+    recentQuizzes: enrichedQuizzes,
     upcomingPending: upcomingPending ?? [],
   });
 }

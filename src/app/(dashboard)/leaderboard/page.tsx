@@ -1,16 +1,21 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Trophy, Loader2, RefreshCw, Medal } from 'lucide-react';
+import { useEffect, useState, useCallback } from 'react';
+import { Trophy, Loader2, RefreshCw, Medal, AlertCircle } from 'lucide-react';
 import { format } from 'date-fns';
+import toast from 'react-hot-toast';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   Cell,
 } from 'recharts';
 
 type ScoreRow = {
-  id: string; rank: number | null; score: number; percentage: number;
-  submitted_time: string; total_time_sec: number | null;
+  id: string;
+  rank: number | null;
+  score: number;
+  percentage: number;
+  submitted_time: string;
+  total_time_sec: number | null;
   users: { name: string; phone: string; church: string | null; city: string | null } | null;
 };
 
@@ -18,42 +23,51 @@ const RANK_COLORS: Record<number, string> = { 1: '#f59e0b', 2: '#94a3b8', 3: '#b
 const SCORE_COLORS = ['#ef4444', '#f59e0b', '#6366f1', '#10b981'];
 
 export default function LeaderboardPage() {
-  const [date, setDate]     = useState(new Date().toISOString().split('T')[0]);
-  const [scores, setScores] = useState<ScoreRow[]>([]);
+  const [date, setDate]       = useState(() => new Date().toISOString().split('T')[0]);
+  const [scores, setScores]   = useState<ScoreRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError]     = useState<string | null>(null);
 
-  const fetchScores = async () => {
+  const fetchScores = useCallback(async () => {
     setLoading(true);
-    const res  = await fetch(`/api/scores?date=${date}`);
-    const data = await res.json();
-    setScores(data.data || []);
-    setLoading(false);
-  };
+    setError(null);
+    try {
+      const res  = await fetch(`/api/scores?date=${date}`);
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = data.error || 'Failed to load scores';
+        setError(msg);
+        setScores([]);
+        toast.error(msg);
+      } else {
+        setScores(data.data || []);
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Network error';
+      setError(msg);
+      setScores([]);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [date]);
 
-  useEffect(() => { fetchScores(); }, [date]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void fetchScores(); }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchScores]);
 
   const total    = scores.length;
-  const avgScore = total ? (scores.reduce((s, r) => s + r.score, 0) / total).toFixed(2) : '0';
-  const perfect  = scores.filter(s => s.score === 1).length;  // max score is 1
+  const avgScore = total ? (scores.reduce((s, r) => s + Number(r.score), 0) / total).toFixed(2) : '0';
+  const perfect  = scores.filter(s => Number(s.score) >= 3).length;
 
-  // Score distribution chart data (0 = incorrect, 1 = correct)
-  const distData = [0, 1].map(s => ({
-    name: s === 1 ? 'Correct' : 'Incorrect', count: scores.filter(r => r.score === s).length,
+  const distData = [0, 1, 2, 3].map(s => ({
+    name: `${s}/3`,
+    count: scores.filter(r => Number(r.score) === s).length,
   }));
 
-  // Church ranking data
-  const churchMap: Record<string, { total: number; count: number }> = {};
-  scores.forEach(s => {
-    const c = s.users?.church || 'Unknown';
-    if (!churchMap[c]) churchMap[c] = { total: 0, count: 0 };
-    churchMap[c].total += s.score;
-    churchMap[c].count++;
-  });
-  const churchData = Object.entries(churchMap)
-    .map(([name, v]) => ({ name, avg: parseFloat((v.total / v.count).toFixed(2)) }))
-    .sort((a, b) => b.avg - a.avg).slice(0, 8);
-
-  const maskPhone = (phone: string) => phone.slice(0, 4) + '****' + phone.slice(-2);
+  const maskPhone = (phone: string) =>
+    phone.length >= 6 ? phone.slice(0, 4) + '****' + phone.slice(-2) : phone;
 
   return (
     <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
@@ -65,18 +79,25 @@ export default function LeaderboardPage() {
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <input type="date" value={date} onChange={e => setDate(e.target.value)}
             className="glass-input" style={{ padding: '8px 12px', fontSize: 13 }} />
-          <button onClick={fetchScores} className="btn-ghost" style={{ fontSize: 13 }}>
+          <button onClick={fetchScores} disabled={loading} className="btn-ghost" style={{ fontSize: 13 }}>
             <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
           </button>
         </div>
       </div>
 
+      {error && (
+        <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 20, borderColor: 'rgba(239,68,68,0.35)', color: '#ef4444', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+          <AlertCircle size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* Summary stats */}
       <div className="stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 24 }}>
         {[
-          { label: 'Participants', value: total,    color: '#6366f1', icon: '👥' },
-          { label: 'Avg Score',    value: avgScore, color: '#10b981', icon: '📊' },
-          { label: 'Perfect 3/3',  value: perfect,  color: '#f59e0b', icon: '⭐' },
+          { label: 'Participants', value: total,           color: '#6366f1', icon: '👥' },
+          { label: 'Avg Score',    value: `${avgScore}/3`, color: '#10b981', icon: '📊' },
+          { label: 'Perfect 3/3',  value: perfect,         color: '#f59e0b', icon: '⭐' },
         ].map(({ label, value, color, icon }) => (
           <div key={label} className="stat-card fade-up" style={{ padding: 20 }}>
             <div style={{ fontSize: 24, marginBottom: 8 }}>{icon}</div>
@@ -86,18 +107,22 @@ export default function LeaderboardPage() {
         ))}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 360px', gap: 20, marginBottom: 24, alignItems: 'start' }}>
-        {/* Score distribution */}
-        <div className="glass-card">
-          <div className="card-header">
-            <span style={{ fontWeight: 700, fontSize: 14 }}>Score Distribution</span>
-          </div>
-          <div style={{ padding: '20px 20px 12px' }}>
+      {/* Score distribution — full width, no Top Churches */}
+      <div className="glass-card" style={{ marginBottom: 24 }}>
+        <div className="card-header">
+          <span style={{ fontWeight: 700, fontSize: 14 }}>Score Distribution</span>
+        </div>
+        <div style={{ padding: '20px 20px 12px' }}>
+          {scores.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)', fontSize: 13 }}>
+              No data for this date
+            </div>
+          ) : (
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={distData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                <XAxis dataKey="name" tick={{ fill: '#3d4966', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: '#3d4966', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" tick={{ fill: '#8892b0', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fill: '#8892b0', fontSize: 12 }} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip
                   contentStyle={{ background: 'rgba(15,20,40,0.95)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10 }}
                   labelStyle={{ color: '#eef2ff', fontWeight: 700 }}
@@ -108,27 +133,7 @@ export default function LeaderboardPage() {
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Church rankings */}
-        <div className="glass-card">
-          <div className="card-header">
-            <span style={{ fontWeight: 700, fontSize: 14 }}>Top Churches</span>
-          </div>
-          <div style={{ padding: 16 }}>
-            {churchData.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: 24, color: 'var(--text-muted)', fontSize: 13 }}>No data</div>
-            ) : (
-              churchData.map((c, i) => (
-                <div key={c.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: i < churchData.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
-                  <span style={{ fontSize: 14, width: 24, textAlign: 'center' }}>{i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`}</span>
-                  <span style={{ flex: 1, fontSize: 13, color: 'var(--text)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--indigo)' }}>{c.avg}/3</span>
-                </div>
-              ))
-            )}
-          </div>
+          )}
         </div>
       </div>
 
@@ -160,43 +165,44 @@ export default function LeaderboardPage() {
                   <th>Rank</th>
                   <th>Name</th>
                   <th>Phone</th>
-                  <th>Church</th>
-                  <th>City</th>
                   <th>Score</th>
                   <th>%</th>
                   <th>Time</th>
                 </tr>
               </thead>
               <tbody>
-                {scores.map(s => {
-                  const rank = s.rank ?? 0;
+                {scores.map((s, idx) => {
+                  const rank = s.rank ?? (idx + 1);
+                  const scoreVal = Number(s.score);
                   return (
                     <tr key={s.id}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          {rank <= 3
-                            ? <Medal size={14} style={{ color: RANK_COLORS[rank] }} />
-                            : null}
+                          {rank <= 3 ? <Medal size={14} style={{ color: RANK_COLORS[rank] }} /> : null}
                           <span style={{ fontWeight: rank <= 3 ? 700 : 400, color: RANK_COLORS[rank] || 'var(--text)' }}>
                             #{rank}
                           </span>
                         </div>
                       </td>
                       <td style={{ fontWeight: 600 }}>{s.users?.name ?? '—'}</td>
-                      <td style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>{s.users?.phone ? maskPhone(s.users.phone) : '—'}</td>
-                      <td>{s.users?.church ?? '—'}</td>
-                      <td>{s.users?.city ?? '—'}</td>
+                      <td style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>
+                        {s.users?.phone ? maskPhone(s.users.phone) : '—'}
+                      </td>
                       <td>
                         <span style={{
                           fontWeight: 800, fontSize: 14,
-                          color: s.score === 3 ? '#10b981' : s.score === 2 ? '#6366f1' : s.score === 1 ? '#f59e0b' : '#ef4444',
+                          color: scoreVal >= 3 ? '#10b981' : scoreVal === 2 ? '#6366f1' : scoreVal === 1 ? '#f59e0b' : '#ef4444',
                         }}>
-                          {s.score}/3
+                          {scoreVal}/3
                         </span>
                       </td>
-                      <td style={{ color: 'var(--text-sub)' }}>{s.percentage}%</td>
+                      <td style={{ color: 'var(--text-sub)' }}>{Math.round(Number(s.percentage))}%</td>
                       <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                        {s.total_time_sec != null ? `${s.total_time_sec}s` : '—'}
+                        {s.total_time_sec != null
+                          ? `${s.total_time_sec}s`
+                          : s.submitted_time
+                            ? format(new Date(s.submitted_time), 'hh:mm a')
+                            : '—'}
                       </td>
                     </tr>
                   );

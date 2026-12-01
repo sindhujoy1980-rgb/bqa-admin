@@ -2,10 +2,7 @@
 
 export const dynamic = 'force-dynamic';
 
-import { Suspense } from 'react';
-
-
-import { useEffect, useState, useCallback } from 'react';
+import { Suspense, useEffect, useState, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { CheckSquare, XSquare, Pencil, Sparkles, Filter, Loader2, BookOpen, RefreshCw, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -13,15 +10,12 @@ import { format } from 'date-fns';
 import type { BqaQuestion } from '@/lib/supabase';
 
 const CATEGORY_LABELS: Record<string, string> = {
-  'First Reading':  'First Reading',
-  'Second Reading': 'Second Reading',
-  'Gospel':         'Gospel',
-  // Legacy support
-  OT: 'First Reading', 'NT-Gospel': 'Gospel', 'NT-Other': 'Second Reading',
+  Gospel:      'Gospel',
+  'NT-Gospel': 'Gospel',
 };
 const CATEGORY_BADGE: Record<string, string> = {
-  'First Reading': 'badge-first', 'Second Reading': 'badge-second', 'Gospel': 'badge-gospel',
-  OT: 'badge-first', 'NT-Gospel': 'badge-gospel', 'NT-Other': 'badge-second',
+  Gospel:      'badge-gospel',
+  'NT-Gospel': 'badge-gospel',
 };
 
 function QuestionCard({ q, onApprove, onReject, onEdit, onDelete }: {
@@ -51,7 +45,7 @@ function QuestionCard({ q, onApprove, onReject, onEdit, onDelete }: {
       {/* Header row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
         <span className={`badge ${CATEGORY_BADGE[q.category] || 'badge-gospel'}`}>
-          Slot {q.slot} · {CATEGORY_LABELS[q.category] || q.category}
+          Slot {q.slot} · {CATEGORY_LABELS[q.category] || 'Gospel'}
         </span>
         <span className={`badge badge-${q.status}`}>
           {q.status === 'pending' ? '⏳ Pending' : q.status === 'approved' ? '✅ Approved' : '✕ Rejected'}
@@ -175,20 +169,22 @@ function QuestionsInner() {
   const [clearingAll, setClearingAll] = useState(false);
   const [tab, setTab]             = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [dateFilter, setDateFilter] = useState(sp.get('date') || '');
-  const [catFilter, setCatFilter]   = useState('');
+  const [catFilter, setCatFilter]   = useState('Gospel');
 
   const fetchQuestions = useCallback(async () => {
     setLoading(true);
-    const params = new URLSearchParams({ status: tab });
+    const params = new URLSearchParams({ status: tab, category: catFilter });
     if (dateFilter) params.set('date', dateFilter);
-    if (catFilter)  params.set('category', catFilter);
     const res  = await fetch(`/api/questions?${params}`);
     const data = await res.json();
     setQuestions(data.data || []);
     setLoading(false);
   }, [tab, dateFilter, catFilter]);
 
-  useEffect(() => { fetchQuestions(); }, [fetchQuestions]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void fetchQuestions(); }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchQuestions]);
 
   const handleApprove = async (id: string) => {
     const res = await fetch(`/api/questions/${id}/approve`, { method: 'POST' });
@@ -205,13 +201,13 @@ function QuestionsInner() {
   const handleGenerate = async () => {
     setGenerating(true);
     const date = dateFilter || new Date().toISOString().split('T')[0];
-    const t = toast.loading('Generating with Gemini AI…');
+    const t = toast.loading('Generating Gospel questions with Gemini AI…');
     const res = await fetch('/api/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date }),
     });
     const data = await res.json();
-    if (res.ok) { toast.success('✅ Questions generated based on today\'s Mass readings!', { id: t }); fetchQuestions(); }
+    if (res.ok) { toast.success("✅ Questions generated based on today's Gospel!", { id: t }); fetchQuestions(); }
     else        { toast.error(data.error || 'Generation failed', { id: t }); }
     setGenerating(false);
   };
@@ -245,7 +241,7 @@ function QuestionsInner() {
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 4 }}>Question Review</h1>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Review questions based on today&apos;s Catholic daily Mass readings</p>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Review questions based on today&apos;s Catholic daily Mass Gospel reading</p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button onClick={fetchQuestions} className="btn-ghost" style={{ fontSize: 13 }}>
@@ -254,7 +250,7 @@ function QuestionsInner() {
           <button onClick={() => handleClearAll()} disabled={clearingAll} className="btn-ghost"
             style={{ fontSize: 13, color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
             {clearingAll ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Trash2 size={13} />}
-            Clear All{dateFilter ? ` (${dateFilter})` : " Today"}
+            Clear All{dateFilter ? ` (${dateFilter})` : ' Today'}
           </button>
           <button onClick={handleGenerate} disabled={generating} className="btn-primary">
             {generating ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Sparkles size={14} />}
@@ -263,21 +259,18 @@ function QuestionsInner() {
         </div>
       </div>
 
-      {/* Filters */}
+      {/* Filters — Gospel only */}
       <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 20, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         <Filter size={14} style={{ color: 'var(--text-muted)' }} />
         <input type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)}
           className="glass-input" style={{ padding: '7px 12px', fontSize: 13, width: 160 }} />
         <select value={catFilter} onChange={e => setCatFilter(e.target.value)}
           className="glass-input" style={{ padding: '7px 12px', fontSize: 13 }}>
-          <option value="">All Readings</option>
-          <option value="First Reading">📖 First Reading</option>
-          <option value="Second Reading">📜 Second Reading</option>
           <option value="Gospel">✝️ Gospel</option>
         </select>
-        {(dateFilter || catFilter) && (
-          <button className="btn-ghost" onClick={() => { setDateFilter(''); setCatFilter(''); }} style={{ fontSize: 12 }}>
-            Clear filters
+        {dateFilter && (
+          <button className="btn-ghost" onClick={() => setDateFilter('')} style={{ fontSize: 12 }}>
+            Clear date filter
           </button>
         )}
       </div>
@@ -307,7 +300,7 @@ function QuestionsInner() {
       ) : questions.length === 0 ? (
         <div style={{ textAlign: 'center', padding: 60, color: 'var(--text-muted)' }}>
           <BookOpen size={44} style={{ marginBottom: 16, opacity: 0.3 }} />
-          <p style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>No {tab} questions</p>
+          <p style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>No {tab} Gospel questions</p>
           {tab === 'pending' && (
             <p style={{ fontSize: 13 }}>Generate questions using the button above to start the review process.</p>
           )}

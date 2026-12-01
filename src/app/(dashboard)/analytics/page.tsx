@@ -6,12 +6,21 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import {
-  BarChart2, Users, TrendingUp, Award, RefreshCw, CheckCircle,
+  BarChart2, Users, TrendingUp, Award, RefreshCw, CheckCircle, AlertCircle,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 
-type DailyStat  = { date: string; total: number; correct: number; incorrect: number; pct: number };
-type ChurchStat = { church: string; total: number; correct: number; pct: number };
-type TopScorer  = { name: string; phone: string; score: number; date: string };
+type ScoreApiRow = {
+  user_id?: string;
+  quiz_date?: string;
+  submitted_time?: string;
+  score: number | string;
+  percentage: number | string;
+  users?: { name?: string; phone?: string } | null;
+};
+
+type DailyStat = { date: string; total: number; correct: number; incorrect: number; pct: number };
+type TopScorer = { name: string; phone: string; score: number; maxQ: number; percentage: number; date: string };
 
 const RANGE_OPTS = [
   { label: '7 Days',  days: 7  },
@@ -20,6 +29,13 @@ const RANGE_OPTS = [
   { label: 'All',     days: 365 },
 ];
 const C = { correct: '#10b981', incorrect: '#ef4444', total: '#6366f1', accent: '#f59e0b' };
+
+function inferMaxQuestions(score: number, percentage: number): number {
+  if (score > 0 && percentage > 0) {
+    return Math.max(1, Math.min(3, Math.round((score * 100) / percentage)));
+  }
+  return 3;
+}
 
 function KpiCard({ label, value, sub, color, Icon }: {
   label: string; value: string | number; sub?: string; color: string; Icon: React.ElementType;
@@ -54,15 +70,17 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 export default function AnalyticsPage() {
-  const [rangeDays,   setRangeDays]   = useState(30);
-  const [dailyStats,  setDailyStats]  = useState<DailyStat[]>([]);
-  const [churchStats, setChurchStats] = useState<ChurchStat[]>([]);
-  const [topScorers,  setTopScorers]  = useState<TopScorer[]>([]);
-  const [loading,     setLoading]     = useState(true);
-  const [refreshing,  setRefreshing]  = useState(false);
+  const [rangeDays,  setRangeDays]  = useState(30);
+  const [dailyStats, setDailyStats] = useState<DailyStat[]>([]);
+  const [topScorers, setTopScorers] = useState<TopScorer[]>([]);
+  const [summary,    setSummary]    = useState({ totalP: 0, totalCorrect: 0, totalPossible: 0, avgScore: '0', perfectCount: 0 });
+  const [loading,    setLoading]    = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error,      setError]      = useState<string | null>(null);
 
   const fetchAnalytics = useCallback(async (showRefresh = false) => {
     if (showRefresh) setRefreshing(true); else setLoading(true);
+    setError(null);
     try {
       const since = new Date();
       since.setDate(since.getDate() - rangeDays);
@@ -70,62 +88,111 @@ export default function AnalyticsPage() {
       const today    = new Date().toISOString().split('T')[0];
 
       const res  = await fetch(`/api/scores?since=${sinceStr}&limit=2000`);
-      const json = await res.json();
-      const rows: any[] = json.data || [];
+      const json = (await res.json()) as { data?: ScoreApiRow[]; error?: string };
+      if (!res.ok) {
+        const msg = json.error || 'Failed to load analytics';
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
+      const rows = json.data || [];
 
-      // --- Daily stats ---
-      const byDate: Record<string, { total: number; correct: number }> = {};
-      rows.forEach((r: any) => {
-        const dt = r.quiz_date || r.created_at?.slice(0, 10) || '';
+      let totalCorrect = 0;
+      let totalPossible = 0;
+      let perfectCount = 0;
+
+      const byDate: Record<string, { total: number; correctAns: number; possibleAns: number }> = {};
+      rows.forEach((r) => {
+        const dt = r.quiz_date || r.submitted_time?.slice(0, 10) || '';
         if (!dt || dt < sinceStr) return;
-        if (!byDate[dt]) byDate[dt] = { total: 0, correct: 0 };
+        const sc  = Number(r.score) || 0;
+        const pct = Number(r.percentage) || 0;
+        const maxQ = inferMaxQuestions(sc, pct);
+
+        totalCorrect  += sc;
+        totalPossible += maxQ;
+        if (sc >= maxQ || pct >= 100) perfectCount++;
+
+        if (!byDate[dt]) byDate[dt] = { total: 0, correctAns: 0, possibleAns: 0 };
         byDate[dt].total++;
-        if (r.score >= 1) byDate[dt].correct++;
+        byDate[dt].correctAns  += sc;
+        byDate[dt].possibleAns += maxQ;
       });
+
       const allDates: string[] = [];
-      const iter = new Date(sinceStr);
+      const iter = new Date(sinceStr + 'T00:00:00Z');
       while (iter.toISOString().split('T')[0] <= today) {
         allDates.push(iter.toISOString().split('T')[0]);
-        iter.setDate(iter.getDate() + 1);
+        iter.setUTCDate(iter.getUTCDate() + 1);
       }
+
       setDailyStats(allDates.filter(d => byDate[d]).map(dt => ({
-        date: dt.slice(5), total: byDate[dt].total,
-        correct: byDate[dt].correct, incorrect: byDate[dt].total - byDate[dt].correct,
-        pct: byDate[dt].total ? Math.round((byDate[dt].correct / byDate[dt].total) * 100) : 0,
+        date: dt.slice(5),
+        total: byDate[dt].total,
+        correct: byDate[dt].correctAns,
+        incorrect: Math.max(0, byDate[dt].possibleAns - byDate[dt].correctAns),
+        pct: byDate[dt].possibleAns ? Math.round((byDate[dt].correctAns / byDate[dt].possibleAns) * 100) : 0,
       })));
 
-      // --- Church stats ---
-      const byChurch: Record<string, { total: number; correct: number }> = {};
-      rows.forEach((r: any) => {
-        const ch = r.users?.church || 'Unknown';
-        if (!byChurch[ch]) byChurch[ch] = { total: 0, correct: 0 };
-        byChurch[ch].total++;
-        if (r.score >= 1) byChurch[ch].correct++;
+      const totalP = rows.length;
+      setSummary({
+        totalP,
+        totalCorrect,
+        totalPossible,
+        avgScore: totalP > 0 ? (totalCorrect / totalP).toFixed(2) : '0',
+        perfectCount,
       });
-      setChurchStats(Object.entries(byChurch)
-        .map(([church, v]) => ({ church, ...v, pct: v.total ? Math.round((v.correct / v.total) * 100) : 0 }))
-        .sort((a, b) => b.pct - a.pct || b.total - a.total));
 
-      // --- Top scorers ---
+      const sorted = [...rows]
+        .filter((r) => Boolean(r.users?.name))
+        .sort((a, b) =>
+          (Number(b.score) - Number(a.score)) ||
+          (Number(b.percentage) - Number(a.percentage))
+        );
+
       const seen = new Set<string>();
-      setTopScorers(rows
-        .filter((r: any) => r.score >= 1 && r.users?.name)
-        .filter((r: any) => { const k = r.users.phone; if (seen.has(k)) return false; seen.add(k); return true; })
-        .slice(0, 10)
-        .map((r: any) => ({ name: r.users.name, phone: r.users.phone, score: r.score, date: r.quiz_date || r.created_at?.slice(0, 10) })));
-    } catch (e) {
+      const top: TopScorer[] = [];
+      for (const r of sorted) {
+        const k = r.users?.phone || r.user_id || '';
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        const sc  = Number(r.score) || 0;
+        const pct = Number(r.percentage) || 0;
+        top.push({
+          name: r.users?.name || 'Participant',
+          phone: r.users?.phone || '',
+          score: sc,
+          maxQ: inferMaxQuestions(sc, pct),
+          percentage: pct,
+          date: r.quiz_date || r.submitted_time?.slice(0, 10) || '',
+        });
+        if (top.length >= 10) break;
+      }
+      setTopScorers(top);
+    } catch (e: unknown) {
       console.error('[Analytics]', e);
-    } finally { setLoading(false); setRefreshing(false); }
+      const msg = e instanceof Error ? e.message : 'Network error loading analytics';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, [rangeDays]);
 
-  useEffect(() => { fetchAnalytics(); }, [fetchAnalytics]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void fetchAnalytics(); }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchAnalytics]);
 
-  const totalP   = dailyStats.reduce((s, d) => s + d.total, 0);
-  const totalC   = dailyStats.reduce((s, d) => s + d.correct, 0);
-  const pct      = totalP ? Math.round((totalC / totalP) * 100) : 0;
+  const { totalP, totalCorrect, totalPossible, avgScore, perfectCount } = summary;
+  const pct      = totalPossible ? Math.round((totalCorrect / totalPossible) * 100) : 0;
   const actDays  = dailyStats.filter(d => d.total > 0).length;
-  const avgPerD  = actDays ? Math.round(totalP / actDays) : 0;
-  const pieData  = [{ name: 'Correct', value: totalC }, { name: 'Incorrect', value: totalP - totalC }];
+  const avgPerD  = actDays ? (totalP / actDays).toFixed(1).replace(/\.0$/, '') : 0;
+  const pieData  = [
+    { name: 'Correct',   value: totalCorrect },
+    { name: 'Incorrect', value: Math.max(0, totalPossible - totalCorrect) },
+  ];
 
   if (loading) return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
@@ -174,12 +241,19 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
+      {error && (
+        <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 20, borderColor: 'rgba(239,68,68,0.35)', color: '#ef4444', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+          <AlertCircle size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 24 }}>
-        <KpiCard label="Total Participations"   value={totalP}           sub={`Last ${rangeDays} days`}           color="#6366f1" Icon={Users}       />
-        <KpiCard label="Correct Answers"        value={`${pct}%`}        sub={`${totalC} of ${totalP}`}          color="#10b981" Icon={CheckCircle}  />
-        <KpiCard label="Avg / Active Day"       value={avgPerD}          sub={`${actDays} active days`}          color="#f59e0b" Icon={TrendingUp}   />
-        <KpiCard label="Churches Represented"  value={churchStats.length} sub="Across all dates"                color="#8b5cf6" Icon={Award}        />
+        <KpiCard label="Total Participations" value={totalP}          sub={`Last ${rangeDays} days`}                  color="#6366f1" Icon={Users}       />
+        <KpiCard label="Correct Answers"      value={`${pct}%`}       sub={`${totalCorrect} of ${totalPossible}`}      color="#10b981" Icon={CheckCircle}  />
+        <KpiCard label="Avg / Active Day"     value={avgPerD}         sub={`${actDays} active days`}                  color="#f59e0b" Icon={TrendingUp}   />
+        <KpiCard label="Avg Quiz Score"       value={`${avgScore}/3`} sub={`${perfectCount} perfect scores`}          color="#8b5cf6" Icon={Award}        />
       </div>
 
       {/* Charts */}
@@ -204,15 +278,15 @@ export default function AnalyticsPage() {
                   <XAxis dataKey="date" tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
                   <YAxis tick={{ fontSize: 10, fill: 'var(--text-muted)' }} allowDecimals={false} />
                   <Tooltip contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 12 }}
-                    formatter={(v: any, n: any) => [v, n === 'total' ? 'Total' : 'Correct']} />
-                  <Area type="monotone" dataKey="total"   stroke={C.total}   fill="url(#gT)" strokeWidth={2} name="total"   />
-                  <Area type="monotone" dataKey="correct" stroke={C.correct} fill="url(#gC)" strokeWidth={2} name="correct" />
+                    formatter={(value, name) => [String(value ?? 0), name === 'total' ? 'Players' : 'Correct Answers']} />
+                  <Area type="monotone" dataKey="total"   stroke={C.total}   fill="url(#gT)" strokeWidth={2} dot={{ r: 4 }} name="total"   />
+                  <Area type="monotone" dataKey="correct" stroke={C.correct} fill="url(#gC)" strokeWidth={2} dot={{ r: 4 }} name="correct" />
                 </AreaChart>
               </ResponsiveContainer>
             )}
         </Section>
 
-        <Section title="🎯 Score Split">
+        <Section title="🎯 Answer Accuracy Split">
           {totalP === 0
             ? <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)', fontSize: 13 }}>No data</div>
             : (
@@ -240,80 +314,40 @@ export default function AnalyticsPage() {
         </Section>
       </div>
 
-      {/* Second row */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
-        {/* Church performance */}
-        <Section title="⛪ Church-wise Performance">
-          {churchStats.length === 0
-            ? <div style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)', fontSize: 13 }}>No data</div>
-            : (
-              <div style={{ overflowY: 'auto', maxHeight: 280 }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-                  <thead>
-                    <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                      {['Church','Participants','Correct','Accuracy'].map(h => (
-                        <th key={h} style={{ padding: '6px 8px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, fontSize: 11 }}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {churchStats.map((ch, i) => (
-                      <tr key={ch.church} style={{ borderBottom: '1px solid var(--border)' }}>
-                        <td style={{ padding: '7px 8px', color: 'var(--text)', fontWeight: 600, maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {i < 3 ? ['🥇','🥈','🥉'][i] + ' ' : ''}{ch.church}
-                        </td>
-                        <td style={{ padding: '7px 8px', color: 'var(--text-muted)' }}>{ch.total}</td>
-                        <td style={{ padding: '7px 8px', color: C.correct }}>{ch.correct}</td>
-                        <td style={{ padding: '7px 8px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                            <div style={{ flex: 1, height: 5, borderRadius: 3, background: 'var(--border)' }}>
-                              <div style={{ width: `${ch.pct}%`, height: '100%', borderRadius: 3, background: ch.pct >= 70 ? C.correct : ch.pct >= 40 ? C.accent : C.incorrect }} />
-                            </div>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)', minWidth: 30 }}>{ch.pct}%</span>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-        </Section>
-
-        {/* Top performers */}
-        <Section title="🏆 Top Performers">
-          {topScorers.length === 0
-            ? <div style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)', fontSize: 13 }}>No data</div>
-            : (
-              <div style={{ overflowY: 'auto', maxHeight: 280 }}>
-                {topScorers.map((s, i) => (
-                  <div key={s.phone + s.date} style={{
-                    display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0',
-                    borderBottom: i < topScorers.length - 1 ? '1px solid var(--border)' : 'none',
+      {/* Top performers — full width, no Top Churches */}
+      <Section title="🏆 Top Performers">
+        {topScorers.length === 0
+          ? <div style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)', fontSize: 13 }}>No data</div>
+          : (
+            <div style={{ overflowY: 'auto', maxHeight: 320 }}>
+              {topScorers.map((s, i) => (
+                <div key={s.phone + s.date} style={{
+                  display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0',
+                  borderBottom: i < topScorers.length - 1 ? '1px solid var(--border)' : 'none',
+                }}>
+                  <div style={{
+                    width: 28, height: 28, borderRadius: 8, flexShrink: 0,
+                    background: i < 3 ? `${['#f59e0b','#94a3b8','#b45309'][i]}22` : 'var(--border)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 13, fontWeight: 800,
+                    color: i < 3 ? ['#f59e0b','#94a3b8','#b45309'][i] : 'var(--text-muted)',
                   }}>
-                    <div style={{
-                      width: 28, height: 28, borderRadius: 8, flexShrink: 0,
-                      background: i < 3 ? `${['#f59e0b','#94a3b8','#b45309'][i]}22` : 'var(--border)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      fontSize: 13, fontWeight: 800,
-                      color: i < 3 ? ['#f59e0b','#94a3b8','#b45309'][i] : 'var(--text-muted)',
-                    }}>
-                      {i < 3 ? ['🥇','🥈','🥉'][i] : `#${i + 1}`}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.date}</div>
-                    </div>
-                    <div style={{ padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700,
-                      background: `${C.correct}22`, color: C.correct }}>
-                      {s.score} ✓
-                    </div>
+                    {i < 3 ? ['🥇','🥈','🥉'][i] : `#${i + 1}`}
                   </div>
-                ))}
-              </div>
-            )}
-        </Section>
-      </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.date}</div>
+                  </div>
+                  <div style={{ padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700,
+                    background: s.score > 0 ? `${C.correct}22` : `${C.incorrect}22`,
+                    color: s.score > 0 ? C.correct : C.incorrect }}>
+                    {s.score}/{s.maxQ} ({Math.round(s.percentage)}%)
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+      </Section>
 
       <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
     </div>
