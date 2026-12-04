@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getSessionAdmin } from '@/lib/auth';
 import { hasQuizBeenSentForDate, markQuizSentForDate } from '@/lib/sendGuard';
+import { getTodayIST } from '@/lib/date';
+import { cleanupExpiredQuestions } from '@/lib/cleanup';
 
 export async function POST(_: NextRequest, { params }: { params: Promise<{ date: string }> }) {
   const admin = await getSessionAdmin();
@@ -12,7 +14,8 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
     return NextResponse.json({ error: 'Invalid date format (expected YYYY-MM-DD).' }, { status: 400 });
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getTodayIST();
+  await cleanupExpiredQuestions(today);
 
   if (date < today) {
     return NextResponse.json({
@@ -20,19 +23,31 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
     }, { status: 400 });
   }
 
-  const { data: questions } = await supabaseAdmin
+  const { data: questions, error: qErr } = await supabaseAdmin
     .from('questions')
     .select('id, status, slot')
-    .eq('quiz_date', date)
-    .not('status', 'eq', 'rejected');
+    .eq('quiz_date', date);
 
-  if (!questions || questions.length < 1) {
+  if (qErr) {
+    return NextResponse.json({ error: qErr.message }, { status: 500 });
+  }
+
+  const approvedQuestions = (questions || []).filter(q => q.status === 'approved');
+  const pendingQuestions  = (questions || []).filter(q => q.status === 'pending');
+
+  if (approvedQuestions.length < 1) {
     return NextResponse.json({
-      error: `No questions found for ${date}. Please generate questions first (current count: ${questions?.length ?? 0}).`,
+      error: `No approved questions found for ${date}. Please approve questions in Question Review before publishing/sending.`,
     }, { status: 400 });
   }
 
-  // Future date: schedule (mark published in DB only, do not broadcast yet)
+  if (pendingQuestions.length > 0) {
+    return NextResponse.json({
+      error: `${pendingQuestions.length} question(s) for ${date} are still pending review. Approve or reject all pending questions before publishing/sending.`,
+    }, { status: 400 });
+  }
+
+  // Future date: mark ready in DB only (automatic WhatsApp sending is disabled)
   if (date > today) {
     const { data, error } = await supabaseAdmin
       .from('quizzes')
@@ -50,7 +65,7 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
     const broadcastResult = {
       skipped: true,
       scheduled: true,
-      message: `Quiz scheduled for ${date}. Messages will be sent on that day.`,
+      message: `Quiz approved and marked ready for ${date}. Automatic sending is disabled — click Send manually on that day.`,
     };
 
     await supabaseAdmin.from('audit_logs').insert({
@@ -79,7 +94,16 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
     try {
       const res = await fetch(`${backendUrl}/api/cron/send-quiz`, {
         method: 'POST',
-        headers: { 'x-cron-secret': process.env.CRON_SECRET },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cron-secret': process.env.CRON_SECRET,
+          'x-manual-send': 'true',
+        },
+        body: JSON.stringify({
+          manual: true,
+          approvedOnly: true,
+          triggeredBy: admin.email || admin.id,
+        }),
       });
       const raw = await res.text();
       try {

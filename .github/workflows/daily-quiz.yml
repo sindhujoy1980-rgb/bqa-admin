@@ -2,19 +2,19 @@ name: Daily Bible Quiz Automated Cron
 
 on:
   schedule:
-    # 17:30 UTC = 11:00 PM IST (Generate Tomorrow's Question)
+    # 17:30 UTC = 11:00 PM IST (Generate Tomorrow's Gospel Questions & Reflections)
     - cron: '30 17 * * *'
-    # 02:30 UTC = 08:00 AM IST (Broadcast Quiz to all active WhatsApp members)
-    - cron: '30 2 * * *'
+    # 18:30 UTC = 00:00 AM IST (Remove previous days' generated questions — whether reviewed or not)
+    - cron: '30 18 * * *'
   workflow_dispatch:
     inputs:
       action:
-        description: 'Action to trigger'
+        description: 'Action to trigger (WhatsApp sending is manual-only in Admin Portal)'
         required: true
-        default: 'send-quiz'
+        default: 'cleanup-questions'
         type: choice
         options:
-          - 'send-quiz'
+          - 'cleanup-questions'
           - 'generate-questions'
 
 jobs:
@@ -26,10 +26,10 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "action=${{ github.event.inputs.action }}" >> $GITHUB_OUTPUT
-          elif [ "$(date -u +%H)" -ge 12 ]; then
+          elif [ "$(date -u +%H)" -eq 17 ]; then
             echo "action=generate-questions" >> $GITHUB_OUTPUT
           else
-            echo "action=send-quiz" >> $GITHUB_OUTPUT
+            echo "action=cleanup-questions" >> $GITHUB_OUTPUT
           fi
 
       - name: Trigger Daily Quiz Service

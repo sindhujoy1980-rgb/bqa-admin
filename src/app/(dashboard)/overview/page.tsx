@@ -5,6 +5,7 @@ import { Users, BookOpen, CheckSquare, BarChart3, Sparkles, Calendar, Trophy, Lo
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import Link from 'next/link';
+import { getTodayIST, formatDateLabelIST } from '@/lib/date';
 
 type Stats = {
   totalUsers: number;
@@ -45,6 +46,8 @@ type GospelReading = {
   gospel: string;
   gospel_theme: string;
   gospel_text?: string;
+  reflection_hi?: string;
+  reflection_en?: string;
 };
 
 export default function OverviewPage() {
@@ -53,7 +56,7 @@ export default function OverviewPage() {
   const [generating, setGenerating] = useState(false);
   const [readings, setReadings]   = useState<GospelReading | null>(null);
   const [readingsLoading, setReadingsLoading] = useState(true);
-  const today = new Date().toISOString().split('T')[0];
+  const today = getTodayIST();
 
   const fetchStats = useCallback(async () => {
     setLoading(true);
@@ -115,7 +118,7 @@ export default function OverviewPage() {
     }
   }
 
-  const dateLabel = format(new Date(), 'EEEE, MMMM d yyyy');
+  const dateLabel = formatDateLabelIST();
 
   return (
     <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
@@ -182,6 +185,12 @@ export default function OverviewPage() {
               {readings.gospel_text && (
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
                   {readings.gospel_text.slice(0, 260)}{readings.gospel_text.length > 260 ? '…' : ''}
+                </div>
+              )}
+              {(readings.reflection_en || readings.reflection_hi) && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--text-sub)', lineHeight: 1.6 }}>
+                  <span style={{ fontWeight: 700, color: 'var(--amber)' }}>Reflection: </span>
+                  {readings.reflection_en || readings.reflection_hi}
                 </div>
               )}
             </div>

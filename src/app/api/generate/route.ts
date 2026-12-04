@@ -2,13 +2,26 @@ import { NextRequest, NextResponse } from 'next/server';
 import { generateDailyContent, saveQuestions, saveReadings } from '@/lib/gemini';
 import { getSessionAdmin } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase';
+import { getTodayIST } from '@/lib/date';
+import { cleanupExpiredQuestions } from '@/lib/cleanup';
 
 export async function POST(req: NextRequest) {
   const admin = await getSessionAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  const today = getTodayIST();
+  await cleanupExpiredQuestions(today);
+
   const body = await req.json().catch(() => ({}));
-  const quizDate = body.date || new Date().toISOString().split('T')[0];
+  const quizDate = typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
+    ? body.date
+    : today;
+
+  if (quizDate < today) {
+    return NextResponse.json({
+      error: `Cannot generate questions for a past date (${quizDate}).`,
+    }, { status: 400 });
+  }
 
   // Check if questions already exist
   const { data: existing } = await supabaseAdmin
@@ -18,12 +31,46 @@ export async function POST(req: NextRequest) {
 
   if (existing && existing.length >= 1 && !body.force) {
     return NextResponse.json({
-      error: `A question already exists for ${quizDate}. Send { force: true } to regenerate.`,
+      error: `Questions already exist for ${quizDate}. Send { force: true } to regenerate.`,
     }, { status: 409 });
   }
 
+  // Prefer backend 3-question + Gospel reflection generator
+  const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'https://biblequiz-five.vercel.app';
+  const cronSecret = process.env.CRON_SECRET;
+  if (backendUrl && cronSecret) {
+    try {
+      const res = await fetch(`${backendUrl}/api/cron/generate-today`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cron-secret': cronSecret,
+        },
+        body: JSON.stringify({ quizDate, force: Boolean(body.force) }),
+        signal: AbortSignal.timeout(45000),
+      });
+      if (res.ok) {
+        const backendData = await res.json();
+        await supabaseAdmin.from('audit_logs').insert({
+          admin_id: admin.id,
+          action: 'QUESTIONS_GENERATED',
+          entity: 'question',
+          meta: { quiz_date: quizDate, source: 'backend', ...backendData },
+        });
+        return NextResponse.json({
+          success: true,
+          quiz_date: quizDate,
+          count: backendData.savedSlots?.length ?? backendData.count ?? 3,
+          gospel_ref: backendData.gospelRef,
+        });
+      }
+      console.warn('[generate] Backend generation returned HTTP', res.status, '— falling back to local Gemini');
+    } catch (err) {
+      console.warn('[generate] Backend unreachable — falling back to local Gemini:', err instanceof Error ? err.message : String(err));
+    }
+  }
 
-  // Fetch Gemini API key: DB-stored key takes priority over env var
+  // Fallback: local Gemini key
   const { data: keySetting } = await supabaseAdmin
     .from('app_settings')
     .select('value')
@@ -39,13 +86,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Generate questions + readings + reflection in one Gemini call
     const { questions, readings } = await generateDailyContent(apiKey);
-
-    // Save quiz questions
     await saveQuestions(questions, quizDate);
-
-    // Save daily readings + reflection
     await saveReadings(readings, quizDate);
 
     await supabaseAdmin.from('audit_logs').insert({
@@ -65,8 +107,9 @@ export async function POST(req: NextRequest) {
         gospel_ref: readings.gospel_ref,
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[generate] Error:', err);
-    return NextResponse.json({ error: err.message || 'Generation failed' }, { status: 500 });
+    const msg = err instanceof Error ? err.message : 'Generation failed';
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

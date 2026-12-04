@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isToday, getDay, addMonths, subMonths } from 'date-fns';
 import { useRouter } from 'next/navigation';
 import type { BqaQuestion } from '@/lib/supabase';
+import { getTodayIST } from '@/lib/date';
 
 type DailyReading = {
   liturgical_day: string;
@@ -13,6 +14,7 @@ type DailyReading = {
   gospel_ref?: string;
   gospel_text?: string;
   gospel_theme?: string;
+  reflection_hi?: string;
   reflection_en?: string;
 };
 
@@ -29,7 +31,8 @@ function getDayStatus(quiz: Quiz | undefined): 'published' | 'ready' | 'pending'
   if (!quiz) return 'empty';
   if (quiz.published) return 'published';
   const { approved, pending } = quiz.question_stats;
-  if (approved >= 1 || pending > 0) return 'ready';
+  if (approved >= 1 && pending === 0) return 'ready';
+  if (pending > 0) return 'pending';
   return 'empty';
 }
 
@@ -41,7 +44,7 @@ export default function SchedulePage() {
   const router = useRouter();
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [quizzes, setQuizzes]           = useState<Quiz[]>([]);
-  const [todayStr, setTodayStr]         = useState(() => new Date().toISOString().split('T')[0]);
+  const [todayStr, setTodayStr]         = useState(() => getTodayIST());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dateQuestions, setDateQuestions] = useState<BqaQuestion[]>([]);
   const [loading, setLoading]           = useState(false);
@@ -216,6 +219,9 @@ export default function SchedulePage() {
 
   const gospelRef = dayReadings?.gospel_ref || dayReadings?.gospel;
   const questionCount = dateQuestions.length;
+  const approvedCount = dateQuestions.filter(q => q.status === 'approved').length;
+  const pendingCount  = dateQuestions.filter(q => q.status === 'pending').length;
+  const canPublishOrSend = approvedCount >= 1 && pendingCount === 0;
 
   return (
     <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
@@ -238,7 +244,7 @@ export default function SchedulePage() {
           </div>
 
           <div style={{ display: 'flex', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
-            {[['published','Published / Sent'],['ready','Question Ready'],['empty','No Question']].map(([s, l]) => (
+            {[['published','Published / Sent'],['ready','Approved / Ready'],['pending','Pending Approval'],['empty','No Question']].map(([s, l]) => (
               <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>
                 <div style={{ width: 10, height: 10, borderRadius: 3, background: STATUS_COLORS[s] || 'rgba(255,255,255,0.1)', border: s === 'empty' ? '1px solid rgba(255,255,255,0.1)' : 'none' }} />
                 {l}
@@ -328,6 +334,12 @@ export default function SchedulePage() {
                       {dayReadings.gospel_text && (
                         <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.5, fontStyle: 'italic' }}>
                           {dayReadings.gospel_text.slice(0, 200)}{dayReadings.gospel_text.length > 200 ? '…' : ''}
+                        </div>
+                      )}
+                      {(dayReadings.reflection_en || dayReadings.reflection_hi) && (
+                        <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(99,102,241,0.16)', fontSize: 11.5, color: 'var(--text-sub)', lineHeight: 1.5 }}>
+                          <span style={{ fontWeight: 700, color: 'var(--amber)' }}>Reflection: </span>
+                          {dayReadings.reflection_en || dayReadings.reflection_hi}
                         </div>
                       )}
                     </div>
@@ -423,17 +435,42 @@ export default function SchedulePage() {
                     {questionCount === 0 && (
                       <button onClick={handleGenerate} disabled={generating} className="btn-primary" style={{ justifyContent: 'center' }}>
                         {generating ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Sparkles size={14} />}
-                        Generate Gospel Question
+                        Generate Gospel Questions
                       </button>
                     )}
 
-                    {/* Publish / Schedule */}
+                    {/* Approval gate notice */}
+                    {questionCount > 0 && !canPublishOrSend && !isAlreadySent && (
+                      <div style={{
+                        padding: '10px 12px', borderRadius: 10,
+                        background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.28)',
+                        color: '#f59e0b', fontSize: 12, lineHeight: 1.5,
+                      }}>
+                        <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                          {pendingCount > 0
+                            ? `${pendingCount} question(s) still pending approval.`
+                            : 'No approved questions yet.'}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-sub)', marginBottom: 8 }}>
+                          Only approved questions can be sent to WhatsApp.
+                        </div>
+                        <button
+                          onClick={() => router.push(`/questions?date=${selectedDate}`)}
+                          className="btn-ghost"
+                          style={{ width: '100%', justifyContent: 'center', fontSize: 12, borderColor: 'rgba(245,158,11,0.35)', color: '#f59e0b' }}
+                        >
+                          Review &amp; Approve Questions →
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Publish / Mark Ready */}
                     {!selectedQuiz?.published && !isAlreadySent && (
                       <button onClick={handlePublish}
-                        disabled={publishing || questionCount < 1}
-                        className="btn-primary" style={{ justifyContent: 'center' }}>
+                        disabled={publishing || !canPublishOrSend}
+                        className="btn-primary" style={{ justifyContent: 'center', opacity: canPublishOrSend ? 1 : 0.5 }}>
                         {publishing ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
-                        {isFutureDate ? 'Schedule Quiz' : "Publish & Send Today's Quiz"}
+                        {isFutureDate ? 'Approve & Mark Ready' : "Publish & Send Today's Quiz"}
                       </button>
                     )}
 
@@ -448,7 +485,7 @@ export default function SchedulePage() {
                       </div>
                     )}
 
-                    {/* WhatsApp send button — ONLY on today's date AND ONLY if not already sent */}
+                    {/* WhatsApp send button — ONLY on today's date, ONLY after approval, ONLY if not already sent */}
                     {isTodayDate && (
                       isAlreadySent ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.22)', color: '#10b981', fontSize: 12.5, fontWeight: 600 }}>
@@ -456,8 +493,8 @@ export default function SchedulePage() {
                           WhatsApp message already sent today. Cannot resend.
                         </div>
                       ) : (
-                        <button onClick={handleSendQuiz} disabled={sending || questionCount < 1} className="btn-ghost"
-                          style={{ justifyContent: 'center', fontSize: 13, borderColor: 'rgba(99,102,241,0.3)' }}>
+                        <button onClick={handleSendQuiz} disabled={sending || !canPublishOrSend} className="btn-ghost"
+                          style={{ justifyContent: 'center', fontSize: 13, borderColor: 'rgba(99,102,241,0.3)', opacity: canPublishOrSend ? 1 : 0.5 }}>
                           {sending ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
                           Send WhatsApp Now
                         </button>
@@ -466,7 +503,7 @@ export default function SchedulePage() {
 
                     {isFutureDate && (
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
-                        WhatsApp messages can only be sent on {selectedDate}.
+                        Automatic sending is disabled — click Send manually on {selectedDate} after approval.
                       </div>
                     )}
 

@@ -8,6 +8,7 @@ import { CheckSquare, XSquare, Pencil, Sparkles, Filter, Loader2, BookOpen, Refr
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import type { BqaQuestion } from '@/lib/supabase';
+import { getTodayIST } from '@/lib/date';
 
 const CATEGORY_LABELS: Record<string, string> = {
   Gospel:      'Gospel',
@@ -167,6 +168,7 @@ function QuestionsInner() {
   const [loading, setLoading]     = useState(true);
   const [generating, setGenerating] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
+  const [approvingAll, setApprovingAll] = useState(false);
   const [tab, setTab]             = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [dateFilter, setDateFilter] = useState(sp.get('date') || '');
   const [catFilter, setCatFilter]   = useState('Gospel');
@@ -200,7 +202,7 @@ function QuestionsInner() {
 
   const handleGenerate = async () => {
     setGenerating(true);
-    const date = dateFilter || new Date().toISOString().split('T')[0];
+    const date = dateFilter || getTodayIST();
     const t = toast.loading('Generating Gospel questions with Gemini AI…');
     const res = await fetch('/api/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -219,7 +221,7 @@ function QuestionsInner() {
   };
 
   const handleClearAll = async () => {
-    const date = dateFilter || new Date().toISOString().split('T')[0];
+    const date = dateFilter || getTodayIST();
     if (!confirm(`Delete ALL questions for ${date}? This cannot be undone.`)) return;
     setClearingAll(true);
     const res = await fetch(`/api/questions?date=${date}`, { method: 'DELETE' });
@@ -227,6 +229,23 @@ function QuestionsInner() {
     if (res.ok) { toast.success(`Cleared ${d.deleted ?? 'all'} questions for ${date}`); fetchQuestions(); }
     else { toast.error(d.error || 'Failed to clear'); }
     setClearingAll(false);
+  };
+
+  const handleApproveAll = async () => {
+    if (tab !== 'pending' || questions.length === 0) return;
+    if (!confirm(`Approve all ${questions.length} pending question(s) shown here?`)) return;
+    setApprovingAll(true);
+    const results = await Promise.all(
+      questions.map(q => fetch(`/api/questions/${q.id}/approve`, { method: 'POST' }))
+    );
+    const approvedOk = results.filter(r => r.ok).length;
+    if (approvedOk === questions.length) {
+      toast.success(`Approved ${approvedOk} question(s) ✅`);
+    } else {
+      toast.error(`Approved ${approvedOk}/${questions.length} question(s)`);
+    }
+    setApprovingAll(false);
+    fetchQuestions();
   };
 
   const tabs: Array<{ key: typeof tab; label: string }> = [
@@ -241,12 +260,20 @@ function QuestionsInner() {
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 4 }}>Question Review</h1>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Review questions based on today&apos;s Catholic daily Mass Gospel reading</p>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+            Review today&apos;s Gospel questions. Previous days&apos; questions are removed automatically after midnight IST; only approved questions are sent to WhatsApp.
+          </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button onClick={fetchQuestions} className="btn-ghost" style={{ fontSize: 13 }}>
             <RefreshCw size={13} /> Refresh
           </button>
+          {tab === 'pending' && questions.length > 0 && (
+            <button onClick={handleApproveAll} disabled={approvingAll} className="btn-success" style={{ fontSize: 13 }}>
+              {approvingAll ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckSquare size={13} />}
+              Approve All ({questions.length})
+            </button>
+          )}
           <button onClick={() => handleClearAll()} disabled={clearingAll} className="btn-ghost"
             style={{ fontSize: 13, color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
             {clearingAll ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Trash2 size={13} />}

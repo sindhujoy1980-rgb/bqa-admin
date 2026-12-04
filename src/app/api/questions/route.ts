@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getSessionAdmin } from '@/lib/auth';
+import { getTodayIST } from '@/lib/date';
+import { cleanupExpiredQuestions } from '@/lib/cleanup';
 
 export async function GET(req: NextRequest) {
   const admin = await getSessionAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  await cleanupExpiredQuestions(getTodayIST());
 
   const { searchParams } = new URL(req.url);
   const date     = searchParams.get('date');

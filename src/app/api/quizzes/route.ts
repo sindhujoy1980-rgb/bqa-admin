@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getSessionAdmin } from '@/lib/auth';
+import { getTodayIST } from '@/lib/date';
+import { cleanupExpiredQuestions } from '@/lib/cleanup';
 
 export async function GET(req: NextRequest) {
   const admin = await getSessionAdmin();
@@ -8,7 +10,8 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const month = searchParams.get('month'); // YYYY-MM
-  const today = new Date().toISOString().split('T')[0];
+  const today = getTodayIST();
+  await cleanupExpiredQuestions(today);
 
   let query = supabaseAdmin
     .from('quizzes')

@@ -6,6 +6,8 @@ export type GospelReading = {
   gospel:         string;
   gospel_theme:   string;
   gospel_text?:   string;
+  reflection_hi?: string;
+  reflection_en?: string;
 };
 
 function decodeHtmlText(raw: string): string {
@@ -151,7 +153,7 @@ export async function getOrFetchGospelReading(
   if (!forceRefresh) {
     const { data: cached } = await supabaseAdmin
       .from('daily_readings')
-      .select('liturgical_day, gospel, gospel_ref, gospel_theme, gospel_text, reflection_en')
+      .select('liturgical_day, gospel, gospel_ref, gospel_theme, gospel_text, reflection_hi, reflection_en')
       .eq('reading_date', dateStr)
       .maybeSingle();
 
@@ -163,6 +165,8 @@ export async function getOrFetchGospelReading(
           gospel:         cachedGospel,
           gospel_theme:   cached.gospel_theme || cached.reflection_en || '',
           gospel_text:    cached.gospel_text || '',
+          reflection_hi:  cached.reflection_hi || '',
+          reflection_en:  cached.reflection_en || '',
         },
         source: 'cache',
       };
