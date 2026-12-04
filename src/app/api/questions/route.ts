@@ -31,7 +31,35 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ data });
+
+  const rows = data || [];
+  const datesForSlot1 = Array.from(new Set(rows.filter(r => r.slot === 1).map(r => `question_i18n_${r.quiz_date}`)));
+  const i18nByDate = new Map<string, { options?: unknown; explanation_roman?: string; explanation_en?: string }>();
+  if (datesForSlot1.length > 0) {
+    const { data: i18nRows } = await supabaseAdmin
+      .from('app_settings')
+      .select('key, value')
+      .in('key', datesForSlot1);
+    for (const row of i18nRows || []) {
+      const dStr = String(row.key).replace('question_i18n_', '');
+      try {
+        i18nByDate.set(dStr, JSON.parse(String(row.value || '{}')));
+      } catch {}
+    }
+  }
+
+  const enriched = rows.map(q => {
+    const i18n = q.slot === 1 ? i18nByDate.get(q.quiz_date) : undefined;
+    if (!i18n) return q;
+    return {
+      ...q,
+      options_i18n: i18n.options || null,
+      explanation_roman: i18n.explanation_roman || '',
+      explanation_en: i18n.explanation_en || '',
+    };
+  });
+
+  return NextResponse.json({ data: enriched });
 }
 
 export async function POST(req: NextRequest) {

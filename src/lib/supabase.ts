@@ -14,12 +14,19 @@ export const supabase = createClient(url, anon);
 
 // ── BQA Types ─────────────────────────────────────────────
 
+export type BqaQuestionI18nOption = {
+  hi: string;
+  roman: string;
+  en: string;
+};
+
 export type BqaQuestion = {
   id: string;
   quiz_date: string;
   slot: 1 | 2 | 3;
   category: 'OT' | 'NT-Gospel' | 'NT-Other';
   question_text: string;
+  question_roman?: string | null;
   option_a: string;
   option_b: string;
   option_c: string;
@@ -28,8 +35,11 @@ export type BqaQuestion = {
   verse_reference: string;
   difficulty: 'easy' | 'medium' | 'hard';
   explanation: string | null;
+  explanation_roman?: string | null;
+  explanation_en?: string | null;
   topic_tag: string | null;
   english_question: string | null;
+  options_i18n?: Record<'A' | 'B' | 'C' | 'D', BqaQuestionI18nOption> | null;
   status: 'pending' | 'approved' | 'rejected';
   generated_by: 'gemini' | 'manual';
   approved_by: string | null;
@@ -37,6 +47,21 @@ export type BqaQuestion = {
   created_at: string;
   updated_at: string;
   admin_users?: { name: string } | null;
+};
+
+export type BqaDailyReadingMultilingual = {
+  reading_date: string;
+  liturgical_day: string;
+  gospel?: string;
+  gospel_ref: string | null;
+  gospel_ref_hi?: string | null;
+  gospel_ref_roman?: string | null;
+  gospel_text: string | null;
+  gospel_text_hi?: string | null;
+  gospel_text_roman?: string | null;
+  gospel_theme?: string | null;
+  source_en?: string | null;
+  source_hi?: string | null;
 };
 
 export type BqaQuiz = {

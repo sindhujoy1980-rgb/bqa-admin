@@ -56,7 +56,7 @@ export async function GET() {
   const avgScore = todayScores?.length
     ? (todayScores.reduce((s, r) => s + Number(r.score), 0) / todayScores.length).toFixed(2)
     : '0';
-  const perfectScores = todayScores?.filter(s => Number(s.score) >= 3).length ?? 0;
+  const perfectScores = todayScores?.filter(s => Number(s.percentage) >= 100).length ?? 0;
   const publishedThisWeek = enrichedQuizzes.filter(q => q.published).length;
 
   const todayApprovedCount = (todayQuestions || []).filter(q => q.status === 'approved').length;

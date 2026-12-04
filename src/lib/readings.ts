@@ -1,13 +1,24 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabaseAdmin } from './supabase';
+import {
+  fetchCatholicHindiGospelText,
+  fetchNrsvceEnglishGospelText,
+  formatHindiGospelRef,
+  transliterateDevanagariToRoman,
+} from './catholicBible';
 
 export type GospelReading = {
   liturgical_day: string;
-  gospel:         string;
-  gospel_theme:   string;
-  gospel_text?:   string;
-  reflection_hi?: string;
-  reflection_en?: string;
+  gospel: string;
+  gospel_ref?: string;
+  gospel_ref_hi?: string;
+  gospel_ref_roman?: string;
+  gospel_theme: string;
+  gospel_text?: string;        // English NRSVCE
+  gospel_text_hi?: string;     // Hindi Catholic Bible
+  gospel_text_roman?: string;  // Roman Hindi transliteration
+  source_en?: string;
+  source_hi?: string;
 };
 
 function decodeHtmlText(raw: string): string {
@@ -25,8 +36,8 @@ function decodeHtmlText(raw: string): string {
     .trim();
 }
 
-/** Scrape today's Catholic Mass Gospel reading from Universalis. */
-export async function scrapeUniversalisGospel(dateStr: string): Promise<GospelReading | null> {
+/** Scrape Catholic Mass Gospel reference & liturgical day from Universalis. */
+export async function scrapeUniversalisRef(dateStr: string): Promise<GospelReading | null> {
   try {
     const compact = dateStr.replace(/-/g, '');
     const url = `https://universalis.com/${compact}/mass.htm`;
@@ -34,13 +45,9 @@ export async function scrapeUniversalisGospel(dateStr: string): Promise<GospelRe
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BibleQuizAdmin/1.0)' },
       signal: AbortSignal.timeout(8000),
     });
-    if (!res.ok) {
-      console.error(`[Readings] Universalis HTTP ${res.status} for ${dateStr}`);
-      return null;
-    }
+    if (!res.ok) return null;
 
     const html = await res.text();
-
     const feastMatch = html.match(/<span[^>]*id="feastname"[^>]*>([\s\S]*?)<\/span>/i);
     const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
     const liturgical_day = feastMatch
@@ -58,83 +65,53 @@ export async function scrapeUniversalisGospel(dateStr: string): Promise<GospelRe
         gospelSectionStart = match.index + match[0].length;
       }
     }
-
-    if (!gospel) {
-      console.error(`[Readings] Universalis: no Gospel section found for ${dateStr}`);
-      return null;
-    }
+    if (!gospel) return null;
 
     let gospel_theme = '';
-    let gospel_text = '';
     if (gospelSectionStart !== -1) {
-      const afterGospel = html.slice(gospelSectionStart);
-      const endIdx = afterGospel.search(/<div[^>]*class="audioclip"|<div[^>]*style="[^"]*border:\s*black|<p[^>]*class="rubric"/i);
-      const chunk = endIdx !== -1 ? afterGospel.slice(0, endIdx) : afterGospel.slice(0, 3500);
-
-      const h4Match = chunk.match(/<h4[^>]*>([\s\S]*?)<\/h4>/i);
+      const afterGospel = html.slice(gospelSectionStart, gospelSectionStart + 1800);
+      const h4Match = afterGospel.match(/<h4[^>]*>([\s\S]*?)<\/h4>/i);
       if (h4Match) gospel_theme = decodeHtmlText(h4Match[1]);
-
-      const paras = [...chunk.matchAll(/<div[^>]*class="pi?"[^>]*>([\s\S]*?)<\/div>/gi)]
-        .map(m => decodeHtmlText(m[1]))
-        .filter(Boolean);
-      gospel_text = paras.join(' ');
-      if (!gospel_theme && gospel_text) {
-        gospel_theme = gospel_text.slice(0, 180);
-      }
     }
 
-    return { liturgical_day, gospel, gospel_theme, gospel_text };
+    return { liturgical_day, gospel, gospel_ref: gospel, gospel_theme };
   } catch (err: unknown) {
     console.error('[Readings] Universalis scrape error:', err instanceof Error ? err.message : String(err));
     return null;
   }
 }
 
-async function fetchGospelFromGemini(dateStr: string, candidateKeys: string[]): Promise<GospelReading | null> {
+async function getCandidateGeminiKeys(): Promise<string[]> {
+  const { data: keySetting } = await supabaseAdmin
+    .from('app_settings')
+    .select('value')
+    .eq('key', 'gemini_key')
+    .maybeSingle();
+
+  return Array.from(new Set([
+    (keySetting?.value as string | null) || '',
+    process.env.GEMINI_API_KEY || '',
+  ].filter(Boolean)));
+}
+
+async function runGeminiText(prompt: string, candidateKeys: string[]): Promise<string | null> {
   const models = Array.from(new Set([
-    process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
-    'gemini-3.5-flash-lite',
+    process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     'gemini-2.5-flash',
     'gemini-2.0-flash',
   ]));
 
-  const formattedDate = new Date(dateStr + 'T12:00:00Z').toLocaleDateString('en-US', {
-    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-  });
-
-  const prompt = `What is the Catholic daily Mass Gospel reading for ${formattedDate} according to the Roman Rite liturgical calendar?
-
-Return ONLY valid JSON (no markdown, no explanation):
-{
-  "liturgical_day": "e.g. Tuesday of the 1st Week of Advent",
-  "gospel": "Gospel reference, e.g. Luke 10:21-24",
-  "gospel_theme": "One sentence theme of today's gospel"
-}`;
-
   for (const apiKey of candidateKeys) {
-    if (!apiKey) continue;
     const genAI = new GoogleGenerativeAI(apiKey);
     for (const modelName of models) {
       try {
         const model = genAI.getGenerativeModel({ model: modelName });
         const result = await model.generateContent(prompt);
-        const raw = result.response.text()
-          .trim()
-          .replace(/^```json\s*/i, '')
-          .replace(/\s*```$/i, '')
-          .trim();
-        const parsed = JSON.parse(raw) as GospelReading;
-        if (!parsed.gospel?.trim()) throw new Error('Missing gospel in Gemini response');
-        return {
-          liturgical_day: parsed.liturgical_day || '',
-          gospel:         parsed.gospel.trim(),
-          gospel_theme:   parsed.gospel_theme || '',
-        };
+        return result.response.text().trim();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[Readings] Gemini (${modelName}) failed:`, msg.slice(0, 140));
         if (msg.includes('401') || msg.includes('UNAUTHENTICATED') || msg.includes('API_KEY_INVALID')) {
-          break; // Try next API key instead of repeating auth error on every model
+          break;
         }
       }
     }
@@ -142,82 +119,187 @@ Return ONLY valid JSON (no markdown, no explanation):
   return null;
 }
 
+async function fetchGospelFromGemini(dateStr: string, candidateKeys: string[]): Promise<GospelReading | null> {
+  const formattedDate = new Date(dateStr + 'T12:00:00Z').toLocaleDateString('en-US', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  });
+
+  const prompt = `What is the Catholic daily Mass Gospel reading for ${formattedDate} according to the Roman Rite liturgical calendar?
+
+Return ONLY valid JSON (no markdown):
+{
+  "liturgical_day": "e.g. Friday of the 1st Week of Advent",
+  "gospel": "Gospel reference, e.g. Matthew 9:27-31",
+  "gospel_theme": "One short sentence topic"
+}`;
+
+  const raw = await runGeminiText(prompt, candidateKeys);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()) as GospelReading;
+    if (!parsed.gospel?.trim()) return null;
+    return {
+      liturgical_day: parsed.liturgical_day || '',
+      gospel: parsed.gospel.trim(),
+      gospel_ref: parsed.gospel.trim(),
+      gospel_theme: parsed.gospel_theme || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Retrieve the Gospel reading for a YYYY-MM-DD date from DB cache,
- * falling back to Universalis (live liturgical calendar) then Gemini AI.
+ * Retrieve authentic Catholic Gospel reading (NRSVCE English + Hindi Catholic + Roman Transliteration).
+ * Reflections are intentionally excluded.
  */
 export async function getOrFetchGospelReading(
   dateStr: string,
   forceRefresh = false,
-): Promise<{ readings: GospelReading | null; source: 'cache' | 'universalis' | 'gemini' | 'none' }> {
-  if (!forceRefresh) {
-    const { data: cached } = await supabaseAdmin
-      .from('daily_readings')
-      .select('liturgical_day, gospel, gospel_ref, gospel_theme, gospel_text, reflection_hi, reflection_en')
-      .eq('reading_date', dateStr)
-      .maybeSingle();
+): Promise<{ readings: GospelReading | null; source: 'cache' | 'catholic_bible' | 'gemini' | 'none' }> {
+  const { data: metaRow } = await supabaseAdmin
+    .from('app_settings')
+    .select('value')
+    .eq('key', `reading_multilingual_${dateStr}`)
+    .maybeSingle();
 
-    const cachedGospel = cached?.gospel || cached?.gospel_ref;
-    if (cached && cachedGospel) {
-      return {
-        readings: {
-          liturgical_day: cached.liturgical_day || '',
-          gospel:         cachedGospel,
-          gospel_theme:   cached.gospel_theme || cached.reflection_en || '',
-          gospel_text:    cached.gospel_text || '',
-          reflection_hi:  cached.reflection_hi || '',
-          reflection_en:  cached.reflection_en || '',
-        },
-        source: 'cache',
-      };
+  let meta: Record<string, string> | null = null;
+  if (typeof metaRow?.value === 'string' && metaRow.value.trim()) {
+    try { meta = JSON.parse(metaRow.value); } catch {}
+  }
+
+  if (!forceRefresh && meta?.gospelRef && meta?.sourceEn === 'NRSVCE' && meta?.sourceHi === 'CatholicHindi(Jayesu)' && meta?.gospelTextRoman) {
+    return {
+      readings: {
+        liturgical_day: meta.liturgicalDay || '',
+        gospel: meta.gospelRef,
+        gospel_ref: meta.gospelRef,
+        gospel_ref_hi: meta.gospelRefHi || '',
+        gospel_ref_roman: meta.gospelRefRoman || '',
+        gospel_theme: meta.gospelTheme || '',
+        gospel_text: meta.gospelTextEn || '',
+        gospel_text_hi: meta.gospelTextHi || '',
+        gospel_text_roman: meta.gospelTextRoman || '',
+        source_en: meta.sourceEn,
+        source_hi: meta.sourceHi,
+      },
+      source: 'cache',
+    };
+  }
+
+  // Get liturgical day & Gospel reference
+  const { data: cached } = await supabaseAdmin
+    .from('daily_readings')
+    .select('liturgical_day, gospel, gospel_ref, gospel_theme, gospel_text')
+    .eq('reading_date', dateStr)
+    .maybeSingle();
+
+  let base = (!forceRefresh && (cached?.gospel_ref || cached?.gospel))
+    ? {
+        liturgical_day: cached.liturgical_day || '',
+        gospel: (cached.gospel_ref || cached.gospel) as string,
+        gospel_theme: cached.gospel_theme || '',
+      }
+    : await scrapeUniversalisRef(dateStr);
+
+  let source: 'catholic_bible' | 'gemini' | 'none' = base?.gospel ? 'catholic_bible' : 'none';
+  const candidateKeys = await getCandidateGeminiKeys();
+
+  if (!base?.gospel && candidateKeys.length > 0) {
+    const gem = await fetchGospelFromGemini(dateStr, candidateKeys);
+    if (gem?.gospel) {
+      base = gem;
+      source = 'gemini';
     }
   }
 
-  // Primary: Universalis (authoritative Roman Rite calendar, no API key required)
-  let readings = await scrapeUniversalisGospel(dateStr);
-  let source: 'universalis' | 'gemini' | 'none' = readings ? 'universalis' : 'none';
-
-  // Fallback: Gemini AI (try both DB key and env var in case DB key is disabled)
-  if (!readings?.gospel) {
-    const { data: keySetting } = await supabaseAdmin
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'gemini_key')
-      .maybeSingle();
-
-    const candidateKeys = Array.from(new Set([
-      (keySetting?.value as string | null) || '',
-      process.env.GEMINI_API_KEY || '',
-    ].filter(Boolean)));
-
-    if (candidateKeys.length > 0) {
-      readings = await fetchGospelFromGemini(dateStr, candidateKeys);
-      if (readings?.gospel) source = 'gemini';
-    }
-  }
-
-  if (!readings?.gospel) {
+  if (!base?.gospel) {
     return { readings: null, source: 'none' };
   }
 
-  const upsertPayload: Record<string, string> = {
-    reading_date:   dateStr,
-    liturgical_day: readings.liturgical_day || '',
-    gospel:         readings.gospel,
-    gospel_ref:     readings.gospel,
-    gospel_theme:   readings.gospel_theme || '',
+  const [nrsvceEn, catholicHi] = await Promise.all([
+    fetchNrsvceEnglishGospelText(base.gospel),
+    fetchCatholicHindiGospelText(base.gospel),
+  ]);
+
+  let gospelTextEn = nrsvceEn || meta?.gospelTextEn || cached?.gospel_text || '';
+  let gospelTextHi = catholicHi || meta?.gospelTextHi || '';
+  let gospelTextRoman = meta?.gospelTextRoman || '';
+
+  if ((!gospelTextEn || !gospelTextHi) && candidateKeys.length > 0) {
+    const fillRaw = await runGeminiText(
+      `Provide the Catholic Bible text for ${base.gospel}:\nReturn ONLY valid JSON: {"en":"NRSVCE text","hi":"Catholic Hindi Bible text using ईसा"}`,
+      candidateKeys
+    );
+    if (fillRaw) {
+      try {
+        const parsed = JSON.parse(fillRaw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()) as { en?: string; hi?: string };
+        if (!gospelTextEn && parsed.en) gospelTextEn = parsed.en.trim();
+        if (!gospelTextHi && parsed.hi) gospelTextHi = parsed.hi.trim();
+      } catch {}
+    }
+  }
+
+  if (gospelTextHi && (!gospelTextRoman || forceRefresh || catholicHi !== meta?.gospelTextHi)) {
+    if (candidateKeys.length > 0) {
+      const tr = await runGeminiText(
+        `Transliterate this Hindi Catholic Bible Gospel passage into clean readable Roman Hindi, preserving verse numbers like (27). Return ONLY plain text:\n\n${gospelTextHi}`,
+        candidateKeys
+      );
+      if (tr && !/[\u0900-\u097F]/.test(tr)) gospelTextRoman = tr;
+    }
+    if (!gospelTextRoman) {
+      gospelTextRoman = transliterateDevanagariToRoman(gospelTextHi);
+    }
+  }
+
+  const { refHi, refRoman } = formatHindiGospelRef(base.gospel);
+  const newMeta = {
+    readingDate: dateStr,
+    liturgicalDay: base.liturgical_day || 'Catholic Daily Mass',
+    gospelRef: base.gospel,
+    gospelRefHi: refHi,
+    gospelRefRoman: refRoman,
+    gospelTheme: base.gospel_theme || '',
+    gospelTextEn,
+    gospelTextHi,
+    gospelTextRoman,
+    sourceEn: nrsvceEn ? 'NRSVCE' : 'gemini',
+    sourceHi: catholicHi ? 'CatholicHindi(Jayesu)' : 'gemini',
   };
-  if (readings.gospel_text) {
-    upsertPayload.gospel_text = readings.gospel_text;
-  }
 
-  const { error: upsertErr } = await supabaseAdmin
-    .from('daily_readings')
-    .upsert(upsertPayload, { onConflict: 'reading_date' });
+  await Promise.all([
+    supabaseAdmin.from('daily_readings').upsert({
+      reading_date: dateStr,
+      liturgical_day: newMeta.liturgicalDay,
+      gospel: base.gospel,
+      gospel_ref: base.gospel,
+      gospel_text: gospelTextEn,
+      gospel_theme: newMeta.gospelTheme,
+      reflection_hi: '',
+      reflection_en: '',
+    }, { onConflict: 'reading_date' }),
+    supabaseAdmin.from('app_settings').upsert({
+      key: `reading_multilingual_${dateStr}`,
+      value: JSON.stringify(newMeta),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' }),
+  ]);
 
-  if (upsertErr) {
-    console.error('[Readings] Cache upsert error:', upsertErr.message);
-  }
-
-  return { readings, source };
+  return {
+    readings: {
+      liturgical_day: newMeta.liturgicalDay,
+      gospel: base.gospel,
+      gospel_ref: base.gospel,
+      gospel_ref_hi: refHi,
+      gospel_ref_roman: refRoman,
+      gospel_theme: newMeta.gospelTheme,
+      gospel_text: gospelTextEn,
+      gospel_text_hi: gospelTextHi,
+      gospel_text_roman: gospelTextRoman,
+      source_en: newMeta.sourceEn,
+      source_hi: newMeta.sourceHi,
+    },
+    source: source === 'gemini' ? 'gemini' : 'catholic_bible',
+  };
 }

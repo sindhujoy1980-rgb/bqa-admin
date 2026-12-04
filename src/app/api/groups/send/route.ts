@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
   const targetType  = typeof body?.targetType === 'string' ? body.targetType : 'group';
   const groupId     = typeof body?.groupId === 'string' ? body.groupId : '';
   const userIds     = Array.isArray(body?.userIds) ? body.userIds.map(String) : [];
-  const contentType = typeof body?.contentType === 'string' ? body.contentType : 'reading_reflection';
+  const contentType = typeof body?.contentType === 'string' ? body.contentType : 'reading';
 
   if (targetType === 'group' && !groupId) {
     return NextResponse.json({ error: 'Please select a group.' }, { status: 400 });

@@ -1,30 +1,49 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabaseAdmin } from './supabase';
+import { getTodayIST } from './date';
+import { getOrFetchGospelReading } from './readings';
+import { formatHindiGospelRef, transliterateDevanagariToRoman } from './catholicBible';
+
+export interface OptionI18n {
+  hi: string;
+  roman: string;
+  en: string;
+}
 
 export interface GeneratedQuestion {
   slot: 1;
   category: 'NT-Gospel';
   question_text: string;
+  question_roman: string;
+  english_question: string;
   option_a: string;
   option_b: string;
   option_c: string;
   option_d: string;
+  options_i18n?: {
+    A: OptionI18n;
+    B: OptionI18n;
+    C: OptionI18n;
+    D: OptionI18n;
+  };
   correct_answer: 'A' | 'B' | 'C' | 'D';
   verse_reference: string;
   explanation: string;
+  explanation_roman?: string;
+  explanation_en?: string;
   difficulty: 'easy' | 'medium' | 'hard';
   topic_tag?: string;
-  english_question?: string;
 }
 
 export interface DailyReadingsOutput {
   liturgical_day: string;
-  first_reading_ref: string;
-  first_reading_text: string;
   gospel_ref: string;
+  gospel_ref_hi: string;
+  gospel_ref_roman: string;
   gospel_text: string;
-  reflection_hi: string;
-  reflection_en: string;
+  gospel_text_hi: string;
+  gospel_text_roman: string;
+  gospel_theme: string;
 }
 
 export interface GenerationResult {
@@ -43,85 +62,82 @@ async function getRecentTopics(days = 90): Promise<string[]> {
   return (data || []).map((q: { topic_tag: string; verse_reference: string }) => `${q.topic_tag} (${q.verse_reference})`);
 }
 
-function buildPrompt(recentTopics: string[]): string {
-  const recentList = recentTopics.length ? recentTopics.slice(-30).join('\n- ') : 'None';
-  return `You are a Catholic Bible expert for an Indian parish. Based on today's Catholic Mass Gospel reading (Roman Rite), generate exactly ONE quiz question in the following JSON format.
+function buildPrompt(
+  recentTopics: string[],
+  dateStr: string,
+  enText?: string,
+  hiText?: string,
+  gospelRef?: string,
+  liturgicalDay?: string,
+): string {
+  const recentList = recentTopics.length ? recentTopics.slice(-20).join('\n- ') : 'None';
+  return `You are a Catholic Bible expert for an Indian parish WhatsApp quiz. Target Date: ${dateStr}.
+${liturgicalDay ? `Liturgical Day: ${liturgicalDay}\n` : ''}${gospelRef ? `Gospel Reference: ${gospelRef}\n` : ''}
+${enText ? `ENGLISH CATHOLIC BIBLE (NRSVCE):\n${enText}\n\n` : ''}${hiText ? `HINDI CATHOLIC BIBLE (Camille Bulcke):\n${hiText}\n\n` : ''}
+STRICT RULES:
+- Use ONLY Catholic Bible editions: English NRSVCE and Hindi Catholic Bible ("ईसा").
+- NO daily reflection needed.
+- Generate EXACTLY ONE (1) MCQ question (slot 1) based strictly on today's Gospel passage.
+- Provide Hindi Devanagari + Roman Hindi transliteration + English for the question AND all 4 options A/B/C/D.
+- Provide answer explanation in Hindi + Roman Hindi transliteration + English (for instant right/wrong feedback).
 
-RULES:
-- The question MUST be from the GOSPEL reading of today's Catholic Mass
-- question_text: Hindi in Devanagari script
-- english_question: Same question in English
-- option_a/b/c/d: Hindi Devanagari (short, clear options)
-- correct_answer: exactly one of "A", "B", "C", or "D"
-- explanation: Hindi Devanagari (2-3 sentences with verse reference explaining the correct answer)
-- verse_reference: Hindi book name + chapter:verse (e.g. "मत्ती 9:14" or "लूका 10:1")
-- topic_tag: English keyword for the topic
-- difficulty: one of "easy", "medium", or "hard"
-
-DO NOT repeat these recent topics (avoid repeating the same scripture passage):
+Avoid repeating recent topics if possible:
 - ${recentList}
 
-Return ONLY a valid JSON object (no markdown fences, no extra text) in this EXACT shape:
+Return ONLY valid JSON:
 {
   "question": {
     "slot": 1,
     "category": "NT-Gospel",
     "question_text": "हिंदी में प्रश्न",
+    "question_roman": "Roman Hindi transliteration",
     "english_question": "Question in English",
-    "option_a": "हिंदी",
-    "option_b": "हिंदी",
-    "option_c": "हिंदी",
-    "option_d": "हिंदी",
+    "options": {
+      "A": { "hi": "विकल्प A", "roman": "Vikalp A", "en": "Option A" },
+      "B": { "hi": "विकल्प B", "roman": "Vikalp B", "en": "Option B" },
+      "C": { "hi": "विकल्प C", "roman": "Vikalp C", "en": "Option C" },
+      "D": { "hi": "विकल्प D", "roman": "Vikalp D", "en": "Option D" }
+    },
     "correct_answer": "A",
-    "verse_reference": "पुस्तक अ:व",
-    "explanation": "हिंदी में व्याख्या (2-3 वाक्य)",
-    "difficulty": "medium",
-    "topic_tag": "English keyword"
+    "verse_reference": "मत्ती 9:28 (Matthew 9:28)",
+    "explanation": "1-2 sentences Hindi answer note",
+    "explanation_roman": "Roman Hindi answer note",
+    "explanation_en": "1-2 sentences English answer note",
+    "difficulty": "easy",
+    "topic_tag": "English topic"
   },
   "readings": {
-    "liturgical_day": "Ordinary Time — Week 14, Saturday",
-    "first_reading_ref": "Genesis 49:29-32",
-    "first_reading_text": "Key 2-3 verses from the First Reading (English, ≤100 words)",
-    "gospel_ref": "Matthew 10:24-33",
-    "gospel_text": "Key 3-4 verses from the Gospel (English, ≤120 words)",
-    "reflection_hi": "आज के सुसमाचार में येसु... (2-3 वाक्य)",
-    "reflection_en": "In today's Gospel, Jesus... (2-3 sentences)"
+    "liturgical_day": "${liturgicalDay || 'Catholic Daily Mass'}",
+    "gospel_ref": "${gospelRef || 'Matthew 9:27-31'}",
+    "gospel_text_roman": "Roman Hindi transliteration of the Hindi Catholic Gospel passage",
+    "gospel_theme": "Short topic"
   }
 }`;
 }
 
-function validate(q: GeneratedQuestion): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-  const devanagari = /[\u0900-\u097F]/;
-
-  if (!q.question_text?.trim()) errors.push('Missing question_text');
-  if (!['A', 'B', 'C', 'D'].includes(q.correct_answer)) errors.push(`Invalid correct_answer: "${q.correct_answer}"`);
-  if (!q.verse_reference?.trim()) errors.push('Missing verse_reference');
-  if (!q.option_a || !q.option_b || !q.option_c || !q.option_d) errors.push('Missing one or more options');
-  if (!devanagari.test(q.question_text || '')) {
-    console.warn(`[Gemini] question_text not in Devanagari: "${q.question_text?.slice(0, 50)}"`);
-  }
-
-  return { valid: errors.length === 0, errors };
-}
-
-export async function generateDailyContent(apiKey?: string): Promise<GenerationResult> {
+export async function generateDailyContent(apiKey?: string, dateStr = getTodayIST()): Promise<GenerationResult> {
   const key = apiKey || process.env.GEMINI_API_KEY || '';
   if (!key) throw new Error('No Gemini API key available. Please set it in Settings.');
+
+  const { readings: fetched } = await getOrFetchGospelReading(dateStr, false);
 
   const genAI = new GoogleGenerativeAI(key);
   const modelName = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const model = genAI.getGenerativeModel({ model: modelName });
 
   const recentTopics = await getRecentTopics(90);
-  const prompt = buildPrompt(recentTopics);
-  const MAX_RETRIES = parseInt(process.env.GEMINI_MAX_RETRIES || '3');
+  const prompt = buildPrompt(
+    recentTopics,
+    dateStr,
+    fetched?.gospel_text,
+    fetched?.gospel_text_hi,
+    fetched?.gospel_ref || fetched?.gospel,
+    fetched?.liturgical_day,
+  );
+  const MAX_RETRIES = parseInt(process.env.GEMINI_MAX_RETRIES || '3', 10);
 
-  let lastValidationErrors: string[] = [];
   let lastRawResponse = '';
-
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    console.log(`[Gemini] Attempt ${attempt}/${MAX_RETRIES} using ${modelName}`);
     try {
       const result = await model.generateContent(prompt);
       const raw = result.response.text()
@@ -130,123 +146,142 @@ export async function generateDailyContent(apiKey?: string): Promise<GenerationR
         .replace(/^```\s*/i, '')
         .replace(/\s*```$/i, '')
         .trim();
-
       lastRawResponse = raw.slice(0, 300);
-      console.log(`[Gemini] Raw response (first 300 chars): ${lastRawResponse}`);
 
       const parsed = JSON.parse(raw);
+      const rq = parsed.question || (Array.isArray(parsed) ? parsed[0] : parsed);
+      const opts = rq.options || {};
+      const mkOpt = (k: 'A' | 'B' | 'C' | 'D', leg: string): OptionI18n => {
+        const hi = String(opts[k]?.hi || rq[leg] || `विकल्प ${k}`).trim();
+        return {
+          hi,
+          roman: String(opts[k]?.roman || transliterateDevanagariToRoman(hi)).trim(),
+          en: String(opts[k]?.en || `Option ${k}`).trim(),
+        };
+      };
+      const optA = mkOpt('A', 'option_a');
+      const optB = mkOpt('B', 'option_b');
+      const optC = mkOpt('C', 'option_c');
+      const optD = mkOpt('D', 'option_d');
 
-      // Support both { question: {...} } and flat array format
-      const q: GeneratedQuestion = parsed.question
-        ? { ...parsed.question, slot: 1, category: 'NT-Gospel' as const }
-        : Array.isArray(parsed)
-          ? { ...parsed[0], slot: 1, category: 'NT-Gospel' as const }
-          : { ...parsed, slot: 1, category: 'NT-Gospel' as const };
+      const q: GeneratedQuestion = {
+        slot: 1,
+        category: 'NT-Gospel',
+        question_text: String(rq.question_text || '').trim(),
+        question_roman: String(rq.question_roman || transliterateDevanagariToRoman(rq.question_text || '')).trim(),
+        english_question: String(rq.english_question || '').trim(),
+        option_a: optA.hi,
+        option_b: optB.hi,
+        option_c: optC.hi,
+        option_d: optD.hi,
+        options_i18n: { A: optA, B: optB, C: optC, D: optD },
+        correct_answer: (['A', 'B', 'C', 'D'].includes(String(rq.correct_answer).toUpperCase())
+          ? String(rq.correct_answer).toUpperCase()
+          : 'A') as 'A' | 'B' | 'C' | 'D',
+        verse_reference: String(rq.verse_reference || fetched?.gospel_ref || '').trim(),
+        explanation: String(rq.explanation || '').trim(),
+        explanation_roman: String(rq.explanation_roman || transliterateDevanagariToRoman(rq.explanation || '')).trim(),
+        explanation_en: String(rq.explanation_en || '').trim(),
+        difficulty: (['easy', 'medium', 'hard'].includes(rq.difficulty) ? rq.difficulty : 'medium') as 'easy' | 'medium' | 'hard',
+        topic_tag: rq.topic_tag,
+      };
 
-      const readings: DailyReadingsOutput = parsed.readings || buildFallbackReadings(q);
+      const gospelRef = fetched?.gospel_ref || fetched?.gospel || parsed.readings?.gospel_ref || q.verse_reference;
+      const { refHi, refRoman } = formatHindiGospelRef(gospelRef);
+      const gospelHi = fetched?.gospel_text_hi || parsed.readings?.gospel_text_hi || '';
 
-      const { valid, errors } = validate(q);
-      if (!valid) {
-        lastValidationErrors = errors;
-        console.error('[Gemini] Validation failed:', errors);
-        await new Promise(r => setTimeout(r, 1500 * attempt));
-        continue;
-      }
+      const readings: DailyReadingsOutput = {
+        liturgical_day: fetched?.liturgical_day || parsed.readings?.liturgical_day || 'Catholic Daily Mass',
+        gospel_ref: gospelRef,
+        gospel_ref_hi: refHi,
+        gospel_ref_roman: refRoman,
+        gospel_text: fetched?.gospel_text || parsed.readings?.gospel_text || '',
+        gospel_text_hi: gospelHi,
+        gospel_text_roman: fetched?.gospel_text_roman || parsed.readings?.gospel_text_roman || transliterateDevanagariToRoman(gospelHi),
+        gospel_theme: fetched?.gospel_theme || parsed.readings?.gospel_theme || '',
+      };
 
-      console.log('[Gemini] ✅ Gospel question generated successfully');
       return { questions: [q], readings };
-
-    } catch (err: any) {
-      const msg: string = err.message || '';
-      console.error(`[Gemini] Attempt ${attempt} error:`, msg.slice(0, 200));
-      lastRawResponse = msg;
-
-      if (msg.includes('limit: 0') || msg.includes('"limit":0')) {
-        throw new Error(
-          'Your Gemini API project has no quota allocated (limit: 0). ' +
-          'Please create a new API key from an existing project in Google AI Studio, ' +
-          'or enable billing on your current project. ' +
-          'Visit: https://aistudio.google.com/app/apikey'
-        );
-      }
-
-      const retryMatch = msg.match(/retry in ([\d.]+)s/i);
-      const suggestedWait = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) * 1000 : 5000 * attempt;
-      const waitMs = Math.min(suggestedWait, 15000);
-      console.log(`[Gemini] Waiting ${Math.round(waitMs / 1000)}s before retry...`);
-      await new Promise(r => setTimeout(r, waitMs));
+    } catch (err: unknown) {
+      lastRawResponse = err instanceof Error ? err.message : String(err);
+      await new Promise(r => setTimeout(r, 1500 * attempt));
     }
   }
-
-  const detail = lastValidationErrors.length
-    ? `Validation errors: ${lastValidationErrors.join('; ')}`
-    : `Last response: ${lastRawResponse}`;
-
-  throw new Error(`Gemini generation failed after ${MAX_RETRIES} attempts. ${detail}`);
-}
-
-function buildFallbackReadings(q: GeneratedQuestion): DailyReadingsOutput {
-  return {
-    liturgical_day: '',
-    first_reading_ref: '',
-    first_reading_text: '',
-    gospel_ref: q.verse_reference || '',
-    gospel_text: '',
-    reflection_hi: q.explanation || '',
-    reflection_en: q.english_question || '',
-  };
-}
-
-/** @deprecated Use generateDailyContent instead */
-export async function generateDailyQuestions(apiKey?: string): Promise<GeneratedQuestion[]> {
-  const result = await generateDailyContent(apiKey);
-  return result.questions;
+  throw new Error(`Gemini generation failed: ${lastRawResponse}`);
 }
 
 export async function saveQuestions(questions: GeneratedQuestion[], quizDate: string): Promise<void> {
-  const payload = questions.map(q => ({
-    quiz_date:      quizDate,
-    slot:           q.slot,
-    category:       q.category,
-    question_text:  q.question_text,
-    option_a:       q.option_a,
-    option_b:       q.option_b,
-    option_c:       q.option_c,
-    option_d:       q.option_d,
-    correct_answer: q.correct_answer,
-    verse_reference: q.verse_reference,
-    difficulty:     q.difficulty,
-    explanation:    q.explanation,
-    topic_tag:      q.topic_tag || null,
-    english_question: q.english_question || null,
-    status:         'pending',
-    generated_by:   'gemini',
-  }));
+  const q = questions[0];
+  if (!q) return;
+
+  await supabaseAdmin.from('questions').delete().eq('quiz_date', quizDate).gt('slot', 1);
 
   const { error } = await supabaseAdmin
     .from('questions')
-    .upsert(payload, { onConflict: 'quiz_date,slot' });
+    .upsert([{
+      quiz_date: quizDate,
+      slot: 1,
+      category: q.category,
+      question_text: q.question_text,
+      question_roman: q.question_roman || null,
+      english_question: q.english_question || null,
+      option_a: q.option_a,
+      option_b: q.option_b,
+      option_c: q.option_c,
+      option_d: q.option_d,
+      correct_answer: q.correct_answer,
+      verse_reference: q.verse_reference,
+      difficulty: q.difficulty,
+      explanation: q.explanation,
+      topic_tag: q.topic_tag || null,
+      status: 'pending',
+      generated_by: 'gemini',
+    }], { onConflict: 'quiz_date,slot' });
 
   if (error) throw new Error(`[Supabase] Save failed: ${error.message}`);
 
-  await supabaseAdmin
-    .from('quizzes')
-    .upsert({ quiz_date: quizDate, published: false }, { onConflict: 'quiz_date' });
+  await Promise.all([
+    supabaseAdmin.from('quizzes').upsert({ quiz_date: quizDate, published: false }, { onConflict: 'quiz_date' }),
+    supabaseAdmin.from('app_settings').upsert({
+      key: `question_i18n_${quizDate}`,
+      value: JSON.stringify({
+        options: q.options_i18n,
+        explanation_roman: q.explanation_roman || '',
+        explanation_en: q.explanation_en || '',
+      }),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' }),
+  ]);
 }
 
 export async function saveReadings(readings: DailyReadingsOutput, readingDate: string): Promise<void> {
-  const { error } = await supabaseAdmin
-    .from('daily_readings')
-    .upsert({
-      reading_date:      readingDate,
-      liturgical_day:    readings.liturgical_day,
-      first_reading_ref: readings.first_reading_ref,
-      first_reading_text: readings.first_reading_text,
-      gospel_ref:        readings.gospel_ref,
-      gospel_text:       readings.gospel_text,
-      reflection_hi:     readings.reflection_hi,
-      reflection_en:     readings.reflection_en,
-    }, { onConflict: 'reading_date' });
-
-  if (error) throw new Error(`[Supabase] Save readings failed: ${error.message}`);
+  await Promise.all([
+    supabaseAdmin.from('daily_readings').upsert({
+      reading_date: readingDate,
+      liturgical_day: readings.liturgical_day,
+      gospel: readings.gospel_ref,
+      gospel_ref: readings.gospel_ref,
+      gospel_text: readings.gospel_text,
+      gospel_theme: readings.gospel_theme,
+      reflection_hi: '',
+      reflection_en: '',
+    }, { onConflict: 'reading_date' }),
+    supabaseAdmin.from('app_settings').upsert({
+      key: `reading_multilingual_${readingDate}`,
+      value: JSON.stringify({
+        readingDate,
+        liturgicalDay: readings.liturgical_day,
+        gospelRef: readings.gospel_ref,
+        gospelRefHi: readings.gospel_ref_hi,
+        gospelRefRoman: readings.gospel_ref_roman,
+        gospelTextEn: readings.gospel_text,
+        gospelTextHi: readings.gospel_text_hi,
+        gospelTextRoman: readings.gospel_text_roman,
+        gospelTheme: readings.gospel_theme,
+        sourceEn: 'NRSVCE',
+        sourceHi: 'CatholicHindi(Jayesu)',
+      }),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'key' }),
+  ]);
 }

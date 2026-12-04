@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     }, { status: 409 });
   }
 
-  // Prefer backend 3-question + Gospel reflection generator
+  // Prefer backend 1-question Catholic Gospel generator
   const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'https://biblequiz-five.vercel.app';
   const cronSecret = process.env.CRON_SECRET;
   if (backendUrl && cronSecret) {
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           success: true,
           quiz_date: quizDate,
-          count: backendData.savedSlots?.length ?? backendData.count ?? 3,
+          count: backendData.savedSlots?.length ?? backendData.count ?? 1,
           gospel_ref: backendData.gospelRef,
         });
       }
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { questions, readings } = await generateDailyContent(apiKey);
+    const { questions, readings } = await generateDailyContent(apiKey, quizDate);
     await saveQuestions(questions, quizDate);
     await saveReadings(readings, quizDate);
 
@@ -103,8 +103,9 @@ export async function POST(req: NextRequest) {
       count: questions.length,
       readings: {
         liturgical_day: readings.liturgical_day,
-        first_reading_ref: readings.first_reading_ref,
         gospel_ref: readings.gospel_ref,
+        gospel_ref_hi: readings.gospel_ref_hi,
+        gospel_ref_roman: readings.gospel_ref_roman,
       },
     });
   } catch (err: unknown) {

@@ -7,7 +7,7 @@ import { getTodayIST } from '@/lib/date';
 import { cleanupExpiredQuestions } from '@/lib/cleanup';
 
 // POST /api/send-quiz
-// Sends today's approved quiz (Gospel reading + reflection + WhatsApp Flow) manually
+// Sends today's approved quiz (Catholic Gospel reading + 1-question WhatsApp Flow) manually
 // to newly added / unsent users, a custom group, or specific selected users,
 // while strictly preventing duplicate delivery to users who already received today's quiz.
 export async function POST(req: NextRequest) {
