@@ -71,7 +71,7 @@ export default function GroupsPage() {
   const [targetType, setTargetType] = useState<'group' | 'unsent' | 'users'>('group');
   const [selectedGroupId, setSelectedGroupId] = useState('');
   const [customSendUserIds, setCustomSendUserIds] = useState<string[]>([]);
-  const [sendTab, setSendTab] = useState<'quiz_flow' | 'file' | 'reading_reflection'>('quiz_flow');
+  const [sendTab, setSendTab] = useState<'quiz_flow' | 'file' | 'reading'>('quiz_flow');
 
   // File payload state
   const [mediaType, setMediaType] = useState<'document' | 'image' | 'audio' | 'video'>('document');
@@ -221,15 +221,16 @@ export default function GroupsPage() {
         return;
       }
       const gospelRef = r.gospel_ref || r.gospel || "Today's Gospel";
+      const gospelRefHi = r.gospel_ref_hi || '';
       const lines = [
         `✝️ *${r.liturgical_day || 'Catholic Daily Mass'}* (${today})`,
-        `📖 *Gospel: ${gospelRef}*`,
-        r.gospel_text ? `\n${r.gospel_text}` : '',
-        r.reflection_hi ? `\n🙏 *चिंतन (Reflection):*\n${r.reflection_hi}` : '',
-        r.reflection_en ? `\n💡 *Reflection (EN):*\n${r.reflection_en}` : '',
+        `📖 *Gospel:* ${gospelRef}${gospelRefHi ? ` / ${gospelRefHi}` : ''}`,
+        r.gospel_text_hi ? `\n*हिन्दी (Catholic Bible):*\n${r.gospel_text_hi}` : '',
+        r.gospel_text_roman ? `\n*Hindi Transliteration:*\n${r.gospel_text_roman}` : '',
+        r.gospel_text ? `\n*English (${r.source_en || 'NRSVCE'}):*\n${r.gospel_text}` : '',
       ].filter(Boolean);
       setMessageText(lines.join('\n').trim());
-      toast.success("Loaded today's Gospel & Reflection");
+      toast.success("Loaded today's Catholic Gospel passage (HI + Roman + EN)");
     } catch {
       toast.error("Failed to fetch today's reading");
     }
@@ -244,7 +245,7 @@ export default function GroupsPage() {
     setSendResults([]);
     const t = toast.loading(
       sendTab === 'quiz_flow'
-        ? 'Sending Gospel Reading + Reflection + Flow...'
+        ? 'Sending Catholic Gospel Reading + Quiz Flow...'
         : sendTab === 'file'
         ? 'Sending file to WhatsApp...'
         : 'Sending message to WhatsApp...'
@@ -331,16 +332,16 @@ export default function GroupsPage() {
   );
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 1280, margin: '0 auto' }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
+      <div className="page-header">
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 10 }}>
             <Layers size={22} style={{ color: 'var(--primary-light)' }} />
             Custom Groups &amp; Files
           </h1>
           <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Organize users into custom WhatsApp groups to send files, daily Gospel readings &amp; reflections, or today&apos;s quiz Flow to new users.
+            Organize users into custom WhatsApp groups to send files, Catholic Gospel passages (Hindi + Transliteration + NRSVCE), or today&apos;s quiz Flow to new users.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -363,7 +364,7 @@ export default function GroupsPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Sparkles size={16} style={{ color: 'var(--indigo)', flexShrink: 0 }} />
             <div style={{ fontSize: 13, color: 'var(--text)' }}>
-              <strong>{deliverySummary.unsentCount} active user(s)</strong> haven&apos;t received today&apos;s ({today}) quiz &amp; reflection yet:
+              <strong>{deliverySummary.unsentCount} active user(s)</strong> haven&apos;t received today&apos;s ({today}) Gospel quiz yet:
               <span style={{ color: 'var(--text-sub)', marginLeft: 6 }}>
                 {unsentActiveUsers.slice(0, 5).map(u => u.name).join(', ')}{unsentActiveUsers.length > 5 ? '…' : ''}
               </span>
@@ -379,7 +380,7 @@ export default function GroupsPage() {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 480px', gap: 24, alignItems: 'start' }}>
+      <div className="grid-split-groups">
         {/* Left: Custom Groups List */}
         <div className="glass-card" style={{ padding: 22 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
@@ -571,7 +572,7 @@ export default function GroupsPage() {
             {[
               { key: 'quiz_flow', label: 'Quiz + Flow', Icon: Sparkles },
               { key: 'file', label: 'Send File', Icon: FileText },
-              { key: 'reading_reflection', label: 'Reading & Text', Icon: BookOpen },
+              { key: 'reading', label: 'Gospel & Text', Icon: BookOpen },
             ].map(({ key, label, Icon }) => (
               <button
                 key={key}
@@ -593,7 +594,7 @@ export default function GroupsPage() {
           {sendTab === 'quiz_flow' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ padding: 12, borderRadius: 10, background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.2)', fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-sub)' }}>
-                Sends today&apos;s approved <strong>Gospel Reading + Reflection + WhatsApp Quiz Flow</strong> template (`bible_quiz_with_readings`).
+                Sends today&apos;s approved <strong>Catholic Gospel Passage (Hindi + Transliteration + NRSVCE) + 1-Question WhatsApp Quiz Flow</strong>.
                 <br />
                 Users who already received today&apos;s quiz are automatically skipped so no one receives duplicates.
               </div>
@@ -679,8 +680,8 @@ export default function GroupsPage() {
             </div>
           )}
 
-          {/* Tab 3: Reading & Reflection / Custom Text */}
-          {sendTab === 'reading_reflection' && (
+          {/* Tab 3: Catholic Gospel / Custom Text */}
+          {sendTab === 'reading' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <button
                 type="button"
@@ -690,12 +691,12 @@ export default function GroupsPage() {
                 style={{ fontSize: 12, justifyContent: 'center' }}
               >
                 {loadingReading ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <BookOpen size={12} />}
-                Prefill Today&apos;s Gospel Reading &amp; Reflection
+                Prefill Today&apos;s Catholic Gospel (HI + Roman + EN)
               </button>
               <textarea
                 value={messageText}
                 onChange={e => setMessageText(e.target.value)}
-                placeholder="Leave blank to auto-send today's formatted Gospel Reading & Reflection, or type your custom message..."
+                placeholder="Leave blank to auto-send today's Catholic Gospel (Hindi + Roman + NRSVCE), or type your custom message..."
                 className="glass-input"
                 style={{ width: '100%', minHeight: 140, padding: '10px 12px', fontSize: 12.5, resize: 'vertical' }}
               />
@@ -710,10 +711,10 @@ export default function GroupsPage() {
           >
             {sending ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
             {sendTab === 'quiz_flow'
-              ? 'Send Reading + Reflection + Quiz Flow'
+              ? 'Send Gospel + Quiz Flow'
               : sendTab === 'file'
               ? 'Send File on WhatsApp'
-              : 'Send Reading / Message on WhatsApp'}
+              : 'Send Gospel / Message on WhatsApp'}
           </button>
 
           {/* Per-user Delivery Result Log */}

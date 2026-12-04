@@ -8,6 +8,7 @@ import {
 import {
   BarChart2, Users, TrendingUp, Award, RefreshCw, CheckCircle, AlertCircle,
 } from 'lucide-react';
+import WeeklySummaryPanel from '@/components/WeeklySummaryPanel';
 import toast from 'react-hot-toast';
 
 type ScoreApiRow = {
@@ -206,7 +207,7 @@ export default function AnalyticsPage() {
   );
 
   return (
-    <div style={{ padding: '28px 32px', maxWidth: 1200 }}>
+    <div className="page-pad" style={{ maxWidth: 1200 }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -253,11 +254,11 @@ export default function AnalyticsPage() {
         <KpiCard label="Total Participations" value={totalP}          sub={`Last ${rangeDays} days`}                  color="#6366f1" Icon={Users}       />
         <KpiCard label="Correct Answers"      value={`${pct}%`}       sub={`${totalCorrect} of ${totalPossible}`}      color="#10b981" Icon={CheckCircle}  />
         <KpiCard label="Avg / Active Day"     value={avgPerD}         sub={`${actDays} active days`}                  color="#f59e0b" Icon={TrendingUp}   />
-        <KpiCard label="Avg Quiz Score"       value={`${avgScore}/3`} sub={`${perfectCount} perfect scores`}          color="#8b5cf6" Icon={Award}        />
+        <KpiCard label="Avg Quiz Score"       value={`${avgScore}/${totalP > 0 && totalPossible <= totalP ? 1 : 3}`} sub={`${perfectCount} perfect scores`}          color="#8b5cf6" Icon={Award}        />
       </div>
 
       {/* Charts */}
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 18, marginBottom: 18 }}>
+      <div className="grid-2-1" style={{ marginBottom: 18 }}>
         <Section title="📈 Daily Participation Trend">
           {dailyStats.length === 0
             ? <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)', fontSize: 13 }}>No data for this period</div>
@@ -348,6 +349,10 @@ export default function AnalyticsPage() {
             </div>
           )}
       </Section>
+
+      <div style={{ marginTop: 24 }}>
+        <WeeklySummaryPanel />
+      </div>
 
       <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
     </div>

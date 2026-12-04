@@ -14,9 +14,12 @@ type DailyReading = {
   gospel?: string;
   gospel_ref?: string;
   gospel_text?: string;
+  gospel_ref_hi?: string;
+  gospel_ref_roman?: string;
+  gospel_text_hi?: string;
+  gospel_text_roman?: string;
+  source_en?: string;
   gospel_theme?: string;
-  reflection_hi?: string;
-  reflection_en?: string;
 };
 
 type Quiz = {
@@ -210,7 +213,7 @@ export default function SchedulePage() {
     if (sendTargetType === 'group' && !targetGroupId) return toast.error('Select a custom group first');
     if (sendTargetType === 'users' && !targetUserId) return toast.error('Select a user first');
     setSending(true);
-    const t = toast.loading('Sending Gospel Reading + Reflection + Flow via WhatsApp…');
+    const t = toast.loading('Sending Catholic Gospel Reading + Quiz Flow via WhatsApp…');
     try {
       const res = await fetch('/api/send-quiz', {
         method: 'POST',
@@ -302,13 +305,13 @@ export default function SchedulePage() {
   const canPublishOrSend = approvedCount >= 1 && pendingCount === 0;
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 6 }}>Quiz Schedule</h1>
-      <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 28 }}>
-        Manage and publish daily Gospel quizzes. Send to all unsent active users, a custom group, or newly added users.
+      <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 24 }}>
+        Manage and publish daily Catholic Gospel quizzes (Hindi + Transliteration + English). Send to unsent users, a custom group, or new members.
       </p>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 450px', gap: 24, alignItems: 'start' }}>
+      <div className="grid-split-schedule">
         {/* Calendar */}
         <div className="glass-card" style={{ padding: 24 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
@@ -416,15 +419,33 @@ export default function SchedulePage() {
                       {dayReadings.gospel_theme && (
                         <div style={{ fontSize: 11.5, color: 'var(--text-sub)', marginBottom: 4 }}>{dayReadings.gospel_theme}</div>
                       )}
-                      {dayReadings.gospel_text && (
-                        <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.5, fontStyle: 'italic' }}>
-                          {dayReadings.gospel_text.slice(0, 200)}{dayReadings.gospel_text.length > 200 ? '…' : ''}
+                      {dayReadings.gospel_ref_hi && (
+                        <div style={{ fontSize: 11.5, color: '#10b981', fontWeight: 600, marginBottom: 6 }}>
+                          हिन्दी: {dayReadings.gospel_ref_hi}
+                          {dayReadings.gospel_ref_roman ? ` (${dayReadings.gospel_ref_roman})` : ''}
                         </div>
                       )}
-                      {(dayReadings.reflection_en || dayReadings.reflection_hi) && (
-                        <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(99,102,241,0.16)', fontSize: 11.5, color: 'var(--text-sub)', lineHeight: 1.5 }}>
-                          <span style={{ fontWeight: 700, color: 'var(--amber)' }}>Reflection: </span>
-                          {dayReadings.reflection_en || dayReadings.reflection_hi}
+                      {dayReadings.gospel_text_hi && (
+                        <div style={{
+                          fontSize: 11.5, color: 'var(--text-sub)', lineHeight: 1.6, marginBottom: 6,
+                          padding: '6px 8px', borderRadius: 6, background: 'rgba(16,185,129,0.06)',
+                          fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
+                        }}>
+                          {dayReadings.gospel_text_hi.slice(0, 220)}{dayReadings.gospel_text_hi.length > 220 ? '…' : ''}
+                        </div>
+                      )}
+                      {dayReadings.gospel_text_roman && (
+                        <div style={{
+                          fontSize: 11.5, color: 'var(--text-sub)', lineHeight: 1.55, marginBottom: 6,
+                          padding: '6px 8px', borderRadius: 6, background: 'rgba(99,102,241,0.06)',
+                        }}>
+                          {dayReadings.gospel_text_roman.slice(0, 220)}{dayReadings.gospel_text_roman.length > 220 ? '…' : ''}
+                        </div>
+                      )}
+                      {dayReadings.gospel_text && (
+                        <div style={{ fontSize: 11.5, color: 'var(--text)', lineHeight: 1.5, fontStyle: 'italic' }}>
+                          <strong>{dayReadings.source_en || 'NRSVCE'}:</strong>{' '}
+                          {dayReadings.gospel_text.slice(0, 220)}{dayReadings.gospel_text.length > 220 ? '…' : ''}
                         </div>
                       )}
                     </div>
@@ -464,7 +485,7 @@ export default function SchedulePage() {
                           {q.question_text}
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
+                        <div className="grid-options" style={{ gap: 6, marginBottom: 8 }}>
                           {(['A','B','C','D'] as const).map(opt => {
                             const text = q[`option_${opt.toLowerCase()}` as keyof BqaQuestion] as string;
                             const isCorrect = q.correct_answer === opt;
@@ -643,7 +664,7 @@ export default function SchedulePage() {
                             style={{ justifyContent: 'center', fontSize: 12.5, opacity: (canPublishOrSend && selectedTargetEligibleCount > 0) ? 1 : 0.5 }}
                           >
                             {sending ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
-                            Send Reading + Reflection + Flow ({selectedTargetEligibleCount})
+                            Send Gospel + Quiz Flow ({selectedTargetEligibleCount})
                           </button>
                         )}
 

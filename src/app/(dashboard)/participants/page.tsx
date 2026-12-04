@@ -88,7 +88,7 @@ export default function ParticipantsPage() {
   const totalPages = Math.ceil(total / LIMIT);
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 4 }}>Participants</h1>

@@ -49,7 +49,7 @@ export default function ProfilePage() {
   const initials = profile?.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() ?? '?';
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 640, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 640, margin: '0 auto' }}>
       <div style={{ marginBottom: 32 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 10 }}>
           <UserCircle size={22} style={{ color: 'var(--primary-light)' }} />

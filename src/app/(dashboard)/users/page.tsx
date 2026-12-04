@@ -133,7 +133,7 @@ export default function UsersPage() {
 
   async function handleSendToUser(u: QuizUser) {
     setSendingId(u.id);
-    const t = toast.loading(`Sending today's Gospel Reading + Reflection + Flow to ${u.name}...`);
+    const t = toast.loading(`Sending today's Catholic Gospel Reading + Quiz Flow to ${u.name}...`);
     try {
       const res = await fetch('/api/send-quiz', {
         method: 'POST',
@@ -267,7 +267,7 @@ export default function UsersPage() {
   const inactiveCount = users.filter(u => u.status !== 'active').length;
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1200, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 1200, margin: '0 auto' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
         <div>
@@ -357,6 +357,7 @@ export default function UsersPage() {
               <p style={{ fontSize: 13 }}>{search || groupFilter ? 'Try a different filter' : 'Add users individually or bulk import a CSV'}</p>
             </div>
           ) : (
+            <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
@@ -452,6 +453,7 @@ export default function UsersPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       </div>

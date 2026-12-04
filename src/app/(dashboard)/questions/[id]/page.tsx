@@ -23,22 +23,54 @@ export default function EditQuestionPage() {
     setQ(prev => prev ? { ...prev, [field]: value } : prev);
   };
 
+  const updateOptI18n = (opt: 'A' | 'B' | 'C' | 'D', lang: 'hi' | 'roman' | 'en', value: string) => {
+    setQ(prev => {
+      if (!prev) return prev;
+      const baseOpts = prev.options_i18n || {
+        A: { hi: prev.option_a, roman: '', en: '' },
+        B: { hi: prev.option_b, roman: '', en: '' },
+        C: { hi: prev.option_c, roman: '', en: '' },
+        D: { hi: prev.option_d, roman: '', en: '' },
+      };
+      const updated = {
+        ...baseOpts,
+        [opt]: { ...baseOpts[opt], [lang]: value },
+      };
+      const optCol = `option_${opt.toLowerCase()}` as 'option_a' | 'option_b' | 'option_c' | 'option_d';
+      return {
+        ...prev,
+        ...(lang === 'hi' ? { [optCol]: value } : {}),
+        options_i18n: updated,
+      };
+    });
+  };
+
   const handleSave = async () => {
     if (!q) return;
     setSaving(true);
+    const mergedOptionsI18n = {
+      A: { hi: q.option_a, roman: q.options_i18n?.A?.roman || '', en: q.options_i18n?.A?.en || '' },
+      B: { hi: q.option_b, roman: q.options_i18n?.B?.roman || '', en: q.options_i18n?.B?.en || '' },
+      C: { hi: q.option_c, roman: q.options_i18n?.C?.roman || '', en: q.options_i18n?.C?.en || '' },
+      D: { hi: q.option_d, roman: q.options_i18n?.D?.roman || '', en: q.options_i18n?.D?.en || '' },
+    };
     const res = await fetch(`/api/questions/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         question_text: q.question_text,
+        question_roman: q.question_roman || '',
+        english_question: q.english_question,
         option_a: q.option_a, option_b: q.option_b,
         option_c: q.option_c, option_d: q.option_d,
+        options_i18n: mergedOptionsI18n,
         correct_answer: q.correct_answer,
         verse_reference: q.verse_reference,
         explanation: q.explanation,
+        explanation_roman: q.explanation_roman || '',
+        explanation_en: q.explanation_en || '',
         difficulty: q.difficulty,
         topic_tag: q.topic_tag,
-        english_question: q.english_question,
       }),
     });
     if (res.ok) { toast.success('Question saved ✅'); }
@@ -78,12 +110,12 @@ export default function EditQuestionPage() {
   if (!q) return <div style={{ padding: 40, color: 'var(--red)' }}>Question not found.</div>;
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 860, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 920, margin: '0 auto' }}>
       <button onClick={() => router.back()} className="btn-ghost" style={{ marginBottom: 24, fontSize: 13 }}>
         <ArrowLeft size={14} /> Back
       </button>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 28, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', flex: 1 }}>Edit Question</h1>
         <span className={`badge badge-${q.category === 'OT' ? 'ot' : q.category === 'NT-Gospel' ? 'gospel' : 'nt'}`}>
           Slot {q.slot} · {q.category}
@@ -91,27 +123,55 @@ export default function EditQuestionPage() {
         <span className={`badge badge-${q.status}`}>{q.status}</span>
       </div>
 
-      <div className="glass-card" style={{ padding: 28 }}>
+      <div className="glass-card" style={{ padding: 24 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
 
-          <div>
-            <label style={labelStyle}>Question Text (Hindi / Devanagari)</label>
-            <textarea value={q.question_text} onChange={e => update('question_text', e.target.value)}
-              className="glass-input" style={taStyle} />
+          <div className="grid-lang-3">
+            <div>
+              <label style={labelStyle}>Question (हिन्दी / Devanagari)</label>
+              <textarea value={q.question_text} onChange={e => update('question_text', e.target.value)}
+                className="glass-input" style={taStyle} />
+            </div>
+            <div>
+              <label style={labelStyle}>Question (Roman Transliteration)</label>
+              <textarea value={q.question_roman || ''} onChange={e => update('question_roman', e.target.value)}
+                placeholder="Roman Hindi transliteration..."
+                className="glass-input" style={taStyle} />
+            </div>
+            <div>
+              <label style={labelStyle}>Question (English)</label>
+              <textarea value={q.english_question || ''} onChange={e => update('english_question', e.target.value)}
+                placeholder="Question in English..."
+                className="glass-input" style={taStyle} />
+            </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            {(['a', 'b', 'c', 'd'] as const).map(opt => (
-              <div key={opt}>
-                <label style={labelStyle}>Option {opt.toUpperCase()}</label>
-                <textarea value={q[`option_${opt}` as keyof BqaQuestion] as string}
-                  onChange={e => update(`option_${opt}`, e.target.value)}
-                  className="glass-input" style={{ ...taStyle, minHeight: 70 }} />
-              </div>
-            ))}
+          <div className="grid-options" style={{ gap: 14 }}>
+            {(['A', 'B', 'C', 'D'] as const).map(opt => {
+              const lower = opt.toLowerCase() as 'a' | 'b' | 'c' | 'd';
+              const hiVal = q[`option_${lower}` as keyof BqaQuestion] as string;
+              const romanVal = q.options_i18n?.[opt]?.roman || '';
+              const enVal = q.options_i18n?.[opt]?.en || '';
+              return (
+                <div key={opt} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)', background: 'rgba(255,255,255,0.02)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ ...labelStyle, marginBottom: 0 }}>Option {opt} — हिन्दी</label>
+                  <input value={hiVal}
+                    onChange={e => updateOptI18n(opt, 'hi', e.target.value)}
+                    className="glass-input" style={{ ...inputStyle, padding: '8px 10px', fontSize: 13.5 }} />
+                  <input value={romanVal}
+                    onChange={e => updateOptI18n(opt, 'roman', e.target.value)}
+                    placeholder={`Option ${opt} Roman Hindi...`}
+                    className="glass-input" style={{ ...inputStyle, padding: '7px 10px', fontSize: 12.5 }} />
+                  <input value={enVal}
+                    onChange={e => updateOptI18n(opt, 'en', e.target.value)}
+                    placeholder={`Option ${opt} English...`}
+                    className="glass-input" style={{ ...inputStyle, padding: '7px 10px', fontSize: 12.5 }} />
+                </div>
+              );
+            })}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
+          <div className="grid-3-col">
             <div>
               <label style={labelStyle}>Correct Answer</label>
               <select value={q.correct_answer} onChange={e => update('correct_answer', e.target.value)}
@@ -135,23 +195,30 @@ export default function EditQuestionPage() {
             </div>
           </div>
 
-          <div>
-            <label style={labelStyle}>Explanation (Hindi)</label>
-            <textarea value={q.explanation || ''} onChange={e => update('explanation', e.target.value)}
-              className="glass-input" style={{ ...taStyle, minHeight: 80 }} />
+          <div className="grid-lang-3">
+            <div>
+              <label style={labelStyle}>Feedback Note (हिन्दी)</label>
+              <textarea value={q.explanation || ''} onChange={e => update('explanation', e.target.value)}
+                className="glass-input" style={{ ...taStyle, minHeight: 80 }} />
+            </div>
+            <div>
+              <label style={labelStyle}>Feedback Note (Roman Hindi)</label>
+              <textarea value={q.explanation_roman || ''} onChange={e => update('explanation_roman', e.target.value)}
+                placeholder="Roman transliteration note..."
+                className="glass-input" style={{ ...taStyle, minHeight: 80 }} />
+            </div>
+            <div>
+              <label style={labelStyle}>Feedback Note (English)</label>
+              <textarea value={q.explanation_en || ''} onChange={e => update('explanation_en', e.target.value)}
+                placeholder="English feedback note..."
+                className="glass-input" style={{ ...taStyle, minHeight: 80 }} />
+            </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <div>
-              <label style={labelStyle}>Topic Tag (English)</label>
-              <input value={q.topic_tag || ''} onChange={e => update('topic_tag', e.target.value)}
-                className="glass-input" style={inputStyle} />
-            </div>
-            <div>
-              <label style={labelStyle}>English Question (for reference)</label>
-              <input value={q.english_question || ''} onChange={e => update('english_question', e.target.value)}
-                className="glass-input" style={inputStyle} />
-            </div>
+          <div>
+            <label style={labelStyle}>Topic Tag (English)</label>
+            <input value={q.topic_tag || ''} onChange={e => update('topic_tag', e.target.value)}
+              className="glass-input" style={inputStyle} />
           </div>
 
           {/* Action buttons */}
