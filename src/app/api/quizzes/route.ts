@@ -3,6 +3,8 @@ import { supabaseAdmin } from '@/lib/supabase';
 import { getSessionAdmin } from '@/lib/auth';
 import { getTodayIST } from '@/lib/date';
 import { cleanupExpiredQuestions } from '@/lib/cleanup';
+import { getQuizDeliverySummary } from '@/lib/sendGuard';
+import { getGroups } from '@/lib/groups';
 
 export async function GET(req: NextRequest) {
   const admin = await getSessionAdmin();
@@ -26,8 +28,19 @@ export async function GET(req: NextRequest) {
       .lte('quiz_date', `${month}-${lastDay}`);
   }
 
-  const { data: quizzes, error } = await query;
+  const [{ data: quizzes, error }, { data: activeUsers }, groups] = await Promise.all([
+    query,
+    supabaseAdmin.from('users').select('id, name, phone, joined_date').eq('status', 'active').order('name'),
+    getGroups(),
+  ]);
+
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const deliveryToday = await getQuizDeliverySummary(today, activeUsers || []);
+  const unsentSet = new Set(deliveryToday.unsentUserIds);
+  const unsentUsers = (activeUsers || [])
+    .filter(u => unsentSet.has(u.id))
+    .map(u => ({ id: u.id, name: u.name, phone: u.phone }));
 
   const dates = (quizzes || []).map(q => q.quiz_date);
   const statusMap: Record<string, { pending: number; approved: number; rejected: number }> = {};
@@ -60,20 +73,47 @@ export async function GET(req: NextRequest) {
     const publishedSameDay = Boolean(
       quiz.published && typeof quiz.published_at === 'string' && quiz.published_at.startsWith(quiz.quiz_date)
     );
-    const sent =
+    const anySent =
       Boolean(sentSettingVal) ||
       lastSentDate === quiz.quiz_date ||
       publishedSameDay ||
       (quiz.published && quiz.quiz_date < today) ||
       (quiz.published && responseDatesSet.has(quiz.quiz_date));
 
+    const isTodayRow = quiz.quiz_date === today;
+
     return {
       ...quiz,
-      sent,
-      sent_at: sentSettingVal || (sent ? quiz.published_at : null),
+      sent: isTodayRow ? (anySent && deliveryToday.unsentCount === 0) : anySent,
+      any_sent: anySent,
+      sent_user_count: isTodayRow ? deliveryToday.sentCount : undefined,
+      unsent_active_count: isTodayRow ? deliveryToday.unsentCount : undefined,
+      sent_at: sentSettingVal || (anySent ? quiz.published_at : null),
       question_stats: statusMap[quiz.quiz_date] || { pending: 0, approved: 0, rejected: 0 },
     };
   });
 
-  return NextResponse.json({ data: enriched, today });
+  return NextResponse.json({
+    data: enriched,
+    today,
+    deliveryToday: {
+      sentCount: deliveryToday.sentCount,
+      unsentCount: deliveryToday.unsentCount,
+      totalActiveUsers: deliveryToday.totalActiveUsers,
+      sentUserIds: deliveryToday.sentUserIds,
+      unsentUsers,
+    },
+    groups: groups.map(g => ({
+      id: g.id,
+      name: g.name,
+      memberCount: g.memberIds.length,
+      memberIds: g.memberIds,
+    })),
+    activeUsers: (activeUsers || []).map(u => ({
+      id: u.id,
+      name: u.name,
+      phone: u.phone,
+      sentToday: !unsentSet.has(u.id),
+    })),
+  });
 }

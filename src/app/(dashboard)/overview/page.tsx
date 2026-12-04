@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { Users, BookOpen, CheckSquare, BarChart3, Sparkles, Calendar, Trophy, Loader2, RefreshCw, ArrowUpRight } from 'lucide-react';
+import { Users, BookOpen, CheckSquare, BarChart3, Sparkles, Calendar, Trophy, Loader2, RefreshCw, ArrowUpRight, Layers, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import Link from 'next/link';
@@ -16,6 +16,14 @@ type Stats = {
   perfectScores: number;
   publishedThisWeek: number;
   recentQuizzes: Array<{ quiz_date: string; published: boolean; question_stats?: { pending: number; approved: number } }>;
+  groupsCount?: number;
+  todayDelivery?: {
+    sentCount: number;
+    unsentCount: number;
+    todayReadyToSend: boolean;
+    todayApprovedCount: number;
+    todayPendingCount: number;
+  };
 };
 
 function StatCard({ icon: Icon, label, value, sub, color, href }: {
@@ -54,6 +62,7 @@ export default function OverviewPage() {
   const [stats, setStats]         = useState<Stats | null>(null);
   const [loading, setLoading]     = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [sendingUnsent, setSendingUnsent] = useState(false);
   const [readings, setReadings]   = useState<GospelReading | null>(null);
   const [readingsLoading, setReadingsLoading] = useState(true);
   const today = getTodayIST();
@@ -115,6 +124,29 @@ export default function OverviewPage() {
       toast.error('Network error', { id: t });
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function handleSendUnsent() {
+    setSendingUnsent(true);
+    const t = toast.loading("Sending today's Gospel Reading + Reflection + Flow to unsent users...");
+    try {
+      const res = await fetch('/api/send-quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: today, targetType: 'unsent' }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success(`✅ Sent to ${data.sent} unsent user(s)!`, { id: t });
+        fetchStats();
+      } else {
+        toast.error(data.error || 'Failed to send', { id: t });
+      }
+    } catch {
+      toast.error('Network error', { id: t });
+    } finally {
+      setSendingUnsent(false);
     }
   }
 
@@ -202,6 +234,32 @@ export default function OverviewPage() {
         </div>
       </div>
 
+      {/* Unsent Active Users Banner */}
+      {(stats?.todayDelivery?.unsentCount ?? 0) > 0 && (
+        <div className="glass-card fade-up" style={{
+          padding: '14px 18px', marginBottom: 20,
+          background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.28)',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+        }}>
+          <div style={{ fontSize: 13, color: 'var(--text)' }}>
+            <strong>{stats!.todayDelivery!.unsentCount} active user(s)</strong> haven&apos;t received today&apos;s Gospel quiz &amp; reflection yet
+            <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>
+              (Already sent to {stats!.todayDelivery!.sentCount})
+            </span>
+          </div>
+          {stats!.todayDelivery!.todayReadyToSend ? (
+            <button onClick={handleSendUnsent} disabled={sendingUnsent} className="btn-primary" style={{ fontSize: 12.5 }}>
+              {sendingUnsent ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
+              Send Reading + Reflection + Flow ({stats!.todayDelivery!.unsentCount})
+            </button>
+          ) : (
+            <Link href="/questions" className="btn-ghost" style={{ fontSize: 12.5, textDecoration: 'none', color: 'var(--amber)' }}>
+              Approve Today&apos;s Questions First →
+            </Link>
+          )}
+        </div>
+      )}
+
       {/* Stat Cards — all 5 clickable */}
       <div className="stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 28 }}>
         <StatCard icon={Users}       label="Total Participants"  value={loading ? '—' : (stats?.totalUsers ?? 0)}        sub={`${stats?.activeUsers ?? 0} active`}        color="#6366f1" href="/participants" />
@@ -276,6 +334,7 @@ export default function OverviewPage() {
           { href: '/schedule',     icon: Calendar,    label: 'Quiz Calendar',    desc: 'Publish quizzes and manage schedule',       color: '#10b981' },
           { href: '/leaderboard',  icon: Trophy,      label: 'Leaderboard',      desc: "View today's scores and rankings",          color: '#f59e0b' },
           { href: '/participants', icon: Users,       label: 'Participants',     desc: 'Manage WhatsApp quiz users',                 color: '#8b5cf6' },
+          { href: '/groups',       icon: Layers,      label: 'Custom Groups',    desc: `Organize users & send files (${stats?.groupsCount ?? 0} groups)`, color: '#06b6d4' },
         ].map(({ href, icon: Icon, label, desc, color }) => (
           <Link key={href} href={href} className="glass-card fade-up"
             style={{ padding: 20, textDecoration: 'none', display: 'block', cursor: 'pointer' }}>

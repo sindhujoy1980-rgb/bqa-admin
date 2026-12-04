@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { getSessionAdmin } from '@/lib/auth';
-import { hasQuizBeenSentForDate, markQuizSentForDate } from '@/lib/sendGuard';
+import { getQuizDeliverySummary, recordQuizDeliveries } from '@/lib/sendGuard';
 import { getTodayIST } from '@/lib/date';
 import { cleanupExpiredQuestions } from '@/lib/cleanup';
 
-export async function POST(_: NextRequest, { params }: { params: Promise<{ date: string }> }) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ date: string }> }) {
   const admin = await getSessionAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { date } = await params;
@@ -22,6 +22,11 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
       error: `Cannot publish or send quiz for a past date (${date}).`,
     }, { status: 400 });
   }
+
+  const body = await req.json().catch(() => ({}));
+  const targetType = typeof body?.targetType === 'string' ? body.targetType : 'unsent';
+  const groupId    = typeof body?.groupId === 'string' ? body.groupId : '';
+  const userIds    = Array.isArray(body?.userIds) ? body.userIds.map(String) : [];
 
   const { data: questions, error: qErr } = await supabaseAdmin
     .from('questions')
@@ -78,17 +83,24 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
     return NextResponse.json({ data, broadcast: broadcastResult });
   }
 
-  // Today: check duplicate broadcast before sending or marking published_at today
-  const alreadySentToday = await hasQuizBeenSentForDate(today);
-  if (alreadySentToday) {
+  // Today: check per-user delivery status — allow sending to unsent/new users!
+  const delivery = await getQuizDeliverySummary(today);
+  if (targetType === 'unsent' && delivery.unsentCount === 0 && delivery.sentCount > 0) {
     return NextResponse.json({
-      error: `Quiz already sent today (${today}). Cannot send again for the same day.`,
+      error: `All ${delivery.totalActiveUsers} active user(s) have already received today's quiz (${today}).`,
       alreadySent: true,
     }, { status: 409 });
   }
 
   const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'https://biblequiz-five.vercel.app';
-  let broadcastResult: { sent?: number; failed?: number; error?: string; alreadySent?: boolean; message?: string } = {};
+  let broadcastResult: {
+    sent?: number;
+    failed?: number;
+    error?: string;
+    alreadySent?: boolean;
+    message?: string;
+    sentUsers?: Array<{ id: string; phone: string; name: string }>;
+  } = {};
 
   if (backendUrl && process.env.CRON_SECRET) {
     try {
@@ -103,6 +115,9 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
           manual: true,
           approvedOnly: true,
           triggeredBy: admin.email || admin.id,
+          targetType,
+          groupId: groupId || undefined,
+          userIds: userIds.length ? userIds : undefined,
         }),
       });
       const raw = await res.text();
@@ -139,15 +154,15 @@ export async function POST(_: NextRequest, { params }: { params: Promise<{ date:
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  if ((broadcastResult.sent ?? 0) > 0) {
-    await markQuizSentForDate(today);
+  if (Array.isArray(broadcastResult.sentUsers) && broadcastResult.sentUsers.length > 0) {
+    await recordQuizDeliveries(today, broadcastResult.sentUsers);
   }
 
   await supabaseAdmin.from('audit_logs').insert({
     admin_id: admin.id,
     action: 'QUIZ_PUBLISHED',
     entity: 'quiz',
-    meta: { quiz_date: date, broadcast: broadcastResult },
+    meta: { quiz_date: date, targetType, broadcast: broadcastResult },
   });
 
   return NextResponse.json({ data, broadcast: broadcastResult });

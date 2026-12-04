@@ -1,13 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import {
   LayoutDashboard, CheckSquare, Calendar, Trophy, Users,
   PanelLeftClose, PanelLeftOpen, LogOut, ChevronUp, BookOpen,
-  Settings, UserCircle, Sun, Moon, UsersRound, BarChart2,
+  Settings, UserCircle, Sun, Moon, UsersRound, BarChart2, Layers,
 } from 'lucide-react';
 import { useTheme } from '@/app/(dashboard)/layout';
 
@@ -24,8 +23,9 @@ const NAV = [
     { name: 'Result Analytics',path: '/analytics',     Icon: BarChart2 },
   ]},
   { section: 'Users', items: [
-    { name: 'Participants',    path: '/participants',  Icon: UsersRound },
+    { name: 'Participants',    path: '/participants',  Icon: Users },
     { name: 'User Management', path: '/users',         Icon: UsersRound },
+    { name: 'Custom Groups',   path: '/groups',        Icon: Layers },
   ]},
   { section: 'Account', items: [
     { name: 'My Profile',      path: '/profile',       Icon: UserCircle },
@@ -47,8 +47,6 @@ export default function Sidebar() {
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(d => { if (d.data) setAdmin(d.data); }).catch(() => {});
   }, []);
-
-  useEffect(() => { if (!open) setShowAcc(false); }, [open]);
 
   const initials = admin ? admin.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() : '?';
   const W = open ? 252 : 64;
@@ -106,7 +104,7 @@ export default function Sidebar() {
           </Link>
         )}
 
-        <button onClick={() => setOpen(v => !v)} title={open ? 'Collapse' : 'Expand'}
+        <button onClick={() => setOpen(v => { if (v) setShowAcc(false); return !v; })} title={open ? 'Collapse' : 'Expand'}
           style={{
             width: 28, height: 28, borderRadius: 7, border: '1px solid var(--border)',
             background: 'var(--bg-glass)', cursor: 'pointer',

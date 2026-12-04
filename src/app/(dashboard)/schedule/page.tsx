@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Sparkles, CheckCircle2, Clock, Send, Loader2, BookOpen, Trash2, Pencil, RefreshCw, Ban } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Sparkles, CheckCircle2, Clock, Send, Loader2, BookOpen, Trash2, Pencil, RefreshCw, Ban, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isToday, getDay, addMonths, subMonths } from 'date-fns';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import type { BqaQuestion } from '@/lib/supabase';
 import { getTodayIST } from '@/lib/date';
 
@@ -23,8 +24,33 @@ type Quiz = {
   published: boolean;
   published_at: string | null;
   sent?: boolean;
+  any_sent?: boolean;
+  sent_user_count?: number;
+  unsent_active_count?: number;
   sent_at?: string | null;
   question_stats: { pending: number; approved: number; rejected: number };
+};
+
+type DeliveryToday = {
+  sentCount: number;
+  unsentCount: number;
+  totalActiveUsers: number;
+  sentUserIds: string[];
+  unsentUsers: Array<{ id: string; name: string; phone: string }>;
+};
+
+type GroupOption = {
+  id: string;
+  name: string;
+  memberCount: number;
+  memberIds: string[];
+};
+
+type ActiveUserOption = {
+  id: string;
+  name: string;
+  phone: string;
+  sentToday: boolean;
 };
 
 function getDayStatus(quiz: Quiz | undefined): 'published' | 'ready' | 'pending' | 'empty' {
@@ -45,6 +71,10 @@ export default function SchedulePage() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [quizzes, setQuizzes]           = useState<Quiz[]>([]);
   const [todayStr, setTodayStr]         = useState(() => getTodayIST());
+  const [deliveryToday, setDeliveryToday] = useState<DeliveryToday | null>(null);
+  const [groups, setGroups]             = useState<GroupOption[]>([]);
+  const [activeUsers, setActiveUsers]   = useState<ActiveUserOption[]>([]);
+
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dateQuestions, setDateQuestions] = useState<BqaQuestion[]>([]);
   const [loading, setLoading]           = useState(false);
@@ -55,6 +85,11 @@ export default function SchedulePage() {
   const [clearingAll, setClearingAll]   = useState(false);
   const [dayReadings, setDayReadings]   = useState<DailyReading | null>(null);
 
+  // Per-user / group target state for today's send
+  const [sendTargetType, setSendTargetType] = useState<'unsent' | 'group' | 'users'>('unsent');
+  const [targetGroupId, setTargetGroupId]   = useState('');
+  const [targetUserId, setTargetUserId]     = useState('');
+
   const monthStr = format(currentMonth, 'yyyy-MM');
 
   const fetchMonthQuizzes = useCallback(async () => {
@@ -62,6 +97,14 @@ export default function SchedulePage() {
     const d = await r.json();
     setQuizzes(d.data || []);
     if (d.today) setTodayStr(d.today);
+    if (d.deliveryToday) setDeliveryToday(d.deliveryToday);
+    setGroups(d.groups || []);
+    setActiveUsers(d.activeUsers || []);
+    setTargetGroupId(prev => prev || d.groups?.[0]?.id || '');
+    setTargetUserId(prev => {
+      if (prev) return prev;
+      return d.deliveryToday?.unsentUsers?.[0]?.id || d.activeUsers?.[0]?.id || '';
+    });
   }, [monthStr]);
 
   useEffect(() => {
@@ -90,13 +133,21 @@ export default function SchedulePage() {
     if (!selectedDate) return;
     setPublishing(true);
     try {
-      const res  = await fetch(`/api/quizzes/${selectedDate}/publish`, { method: 'POST' });
+      const res  = await fetch(`/api/quizzes/${selectedDate}/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetType: sendTargetType,
+          groupId: sendTargetType === 'group' ? targetGroupId : undefined,
+          userIds: sendTargetType === 'users' && targetUserId ? [targetUserId] : undefined,
+        }),
+      });
       const data = await res.json();
       if (res.ok) {
         if (data.broadcast?.scheduled) {
           toast.success(`Quiz scheduled for ${selectedDate}`);
         } else if (data.broadcast?.alreadySent) {
-          toast.success('Quiz published (WhatsApp already sent today)');
+          toast.success('Quiz published (all selected users already received it today)');
         } else if (data.broadcast?.error) {
           toast.error(`Published, but broadcast had an issue: ${data.broadcast.error}`);
         } else {
@@ -156,18 +207,25 @@ export default function SchedulePage() {
 
   const handleSendQuiz = async () => {
     if (!selectedDate) return;
+    if (sendTargetType === 'group' && !targetGroupId) return toast.error('Select a custom group first');
+    if (sendTargetType === 'users' && !targetUserId) return toast.error('Select a user first');
     setSending(true);
-    const t = toast.loading('Sending quiz via WhatsApp…');
+    const t = toast.loading('Sending Gospel Reading + Reflection + Flow via WhatsApp…');
     try {
       const res = await fetch('/api/send-quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: selectedDate }),
+        body: JSON.stringify({
+          date: selectedDate,
+          targetType: sendTargetType,
+          groupId: sendTargetType === 'group' ? targetGroupId : undefined,
+          userIds: sendTargetType === 'users' ? [targetUserId] : undefined,
+        }),
       });
       const raw = await res.text();
-      let data: { sent?: number; failed?: number; error?: string };
+      let data: { sent?: number; failed?: number; skippedAlreadySent?: number; error?: string };
       try {
-        data = JSON.parse(raw) as { sent?: number; failed?: number; error?: string };
+        data = JSON.parse(raw) as { sent?: number; failed?: number; skippedAlreadySent?: number; error?: string };
       } catch {
         toast.error(`Server error (${res.status}): ${raw.slice(0, 80)}`, { id: t });
         setSending(false);
@@ -175,7 +233,8 @@ export default function SchedulePage() {
       }
 
       if (res.ok) {
-        toast.success(`✅ Sent to ${data.sent} user(s)! Failed: ${data.failed}`, { id: t, duration: 5000 });
+        const skippedNote = data.skippedAlreadySent ? ` · Skipped ${data.skippedAlreadySent} already sent` : '';
+        toast.success(`✅ Sent to ${data.sent} user(s)! Failed: ${data.failed}${skippedNote}`, { id: t, duration: 5000 });
         await fetchMonthQuizzes();
         await fetchDayQuestions(selectedDate);
       } else {
@@ -212,10 +271,29 @@ export default function SchedulePage() {
   const startPad   = getDay(monthStart);
   const selectedQuiz = selectedDate ? quizMap[selectedDate] : null;
 
-  const isPastDate    = Boolean(selectedDate && selectedDate < todayStr);
-  const isTodayDate   = Boolean(selectedDate && selectedDate === todayStr);
-  const isFutureDate  = Boolean(selectedDate && selectedDate > todayStr);
-  const isAlreadySent = Boolean(selectedQuiz?.sent);
+  const isPastDate       = Boolean(selectedDate && selectedDate < todayStr);
+  const isTodayDate      = Boolean(selectedDate && selectedDate === todayStr);
+  const isFutureDate     = Boolean(selectedDate && selectedDate > todayStr);
+  const isAllSentToday   = Boolean(selectedQuiz?.sent);
+  const anySentToday     = Boolean(selectedQuiz?.any_sent || (deliveryToday && deliveryToday.sentCount > 0));
+  const unsentTotalToday = deliveryToday?.unsentCount ?? 0;
+
+  // Eligible unsent count for selected target on today
+  const selectedTargetEligibleCount = (() => {
+    if (!isTodayDate) return 0;
+    if (sendTargetType === 'unsent') return unsentTotalToday;
+    if (sendTargetType === 'group') {
+      const grp = groups.find(g => g.id === targetGroupId);
+      if (!grp) return 0;
+      const memberSet = new Set(grp.memberIds);
+      return activeUsers.filter(u => memberSet.has(u.id) && !u.sentToday).length;
+    }
+    if (sendTargetType === 'users') {
+      const usr = activeUsers.find(u => u.id === targetUserId);
+      return usr && !usr.sentToday ? 1 : 0;
+    }
+    return 0;
+  })();
 
   const gospelRef = dayReadings?.gospel_ref || dayReadings?.gospel;
   const questionCount = dateQuestions.length;
@@ -227,10 +305,10 @@ export default function SchedulePage() {
     <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
       <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 6 }}>Quiz Schedule</h1>
       <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 28 }}>
-        Manage and publish daily Gospel quizzes. Click a date to view or manage its Gospel questions.
+        Manage and publish daily Gospel quizzes. Send to all unsent active users, a custom group, or newly added users.
       </p>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 440px', gap: 24, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 450px', gap: 24, alignItems: 'start' }}>
         {/* Calendar */}
         <div className="glass-card" style={{ padding: 24 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
@@ -307,8 +385,15 @@ export default function SchedulePage() {
                       {selectedQuiz.published ? '✅ Published' : '⏳ Draft'}
                     </span>
                   )}
-                  {isAlreadySent && (
-                    <span className="badge badge-approved">📩 WhatsApp Sent</span>
+                  {isTodayDate && deliveryToday && (
+                    <span className="badge badge-approved">
+                      📩 Sent: {deliveryToday.sentCount}/{deliveryToday.totalActiveUsers}
+                    </span>
+                  )}
+                  {isTodayDate && unsentTotalToday > 0 && (
+                    <span className="badge badge-pending">
+                      ⏳ {unsentTotalToday} Unsent User(s)
+                    </span>
                   )}
                   {isPastDate && (
                     <span className="badge badge-rejected">Past Date</span>
@@ -408,7 +493,7 @@ export default function SchedulePage() {
                     ))}
                   </div>
 
-                  {!isPastDate && !isAlreadySent && (
+                  {!isPastDate && !anySentToday && (
                     <button className="btn-ghost" onClick={handleRegenerate} disabled={regenerating}
                       style={{ width: '100%', fontSize: 12, justifyContent: 'center', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.3)' }}>
                       {regenerating ? <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} /> : <RefreshCw size={12} />}
@@ -440,7 +525,7 @@ export default function SchedulePage() {
                     )}
 
                     {/* Approval gate notice */}
-                    {questionCount > 0 && !canPublishOrSend && !isAlreadySent && (
+                    {questionCount > 0 && !canPublishOrSend && (
                       <div style={{
                         padding: '10px 12px', borderRadius: 10,
                         background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.28)',
@@ -465,7 +550,7 @@ export default function SchedulePage() {
                     )}
 
                     {/* Publish / Mark Ready */}
-                    {!selectedQuiz?.published && !isAlreadySent && (
+                    {!selectedQuiz?.published && (
                       <button onClick={handlePublish}
                         disabled={publishing || !canPublishOrSend}
                         className="btn-primary" style={{ justifyContent: 'center', opacity: canPublishOrSend ? 1 : 0.5 }}>
@@ -485,20 +570,87 @@ export default function SchedulePage() {
                       </div>
                     )}
 
-                    {/* WhatsApp send button — ONLY on today's date, ONLY after approval, ONLY if not already sent */}
+                    {/* WhatsApp per-user / custom group send on today's date */}
                     {isTodayDate && (
-                      isAlreadySent ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 10, background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.22)', color: '#10b981', fontSize: 12.5, fontWeight: 600 }}>
-                          <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
-                          WhatsApp message already sent today. Cannot resend.
+                      <div style={{
+                        padding: '12px', borderRadius: 10,
+                        background: 'rgba(99,102,241,0.05)', border: '1px solid rgba(99,102,241,0.2)',
+                        display: 'flex', flexDirection: 'column', gap: 8,
+                      }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-sub)' }}>
+                          WhatsApp Target (1 send per user per day)
                         </div>
-                      ) : (
-                        <button onClick={handleSendQuiz} disabled={sending || !canPublishOrSend} className="btn-ghost"
-                          style={{ justifyContent: 'center', fontSize: 13, borderColor: 'rgba(99,102,241,0.3)', opacity: canPublishOrSend ? 1 : 0.5 }}>
-                          {sending ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
-                          Send WhatsApp Now
-                        </button>
-                      )
+
+                        <select
+                          value={sendTargetType}
+                          onChange={e => setSendTargetType(e.target.value as typeof sendTargetType)}
+                          className="glass-input"
+                          style={{ width: '100%', padding: '8px 10px', fontSize: 12.5 }}
+                        >
+                          <option value="unsent">
+                            All Unsent / New Active Users ({unsentTotalToday} unsent)
+                          </option>
+                          <option value="group">
+                            Custom Group ({groups.length} group(s))
+                          </option>
+                          <option value="users">
+                            Specific Active User ({activeUsers.length})
+                          </option>
+                        </select>
+
+                        {sendTargetType === 'group' && (
+                          <select
+                            value={targetGroupId}
+                            onChange={e => setTargetGroupId(e.target.value)}
+                            className="glass-input"
+                            style={{ width: '100%', padding: '8px 10px', fontSize: 12.5 }}
+                          >
+                            <option value="">-- Choose Custom Group --</option>
+                            {groups.map(g => (
+                              <option key={g.id} value={g.id}>
+                                {g.name} ({g.memberCount} members)
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {sendTargetType === 'users' && (
+                          <select
+                            value={targetUserId}
+                            onChange={e => setTargetUserId(e.target.value)}
+                            className="glass-input"
+                            style={{ width: '100%', padding: '8px 10px', fontSize: 12.5 }}
+                          >
+                            <option value="">-- Choose User --</option>
+                            {activeUsers.map(u => (
+                              <option key={u.id} value={u.id}>
+                                {u.name} ({u.phone}) — {u.sentToday ? 'Sent Today' : 'Not Sent Yet'}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {isAllSentToday && selectedTargetEligibleCount === 0 ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'rgba(16,185,129,0.08)', color: '#10b981', fontSize: 12, fontWeight: 600 }}>
+                            <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                            All selected active user(s) have already received today&apos;s quiz.
+                          </div>
+                        ) : (
+                          <button
+                            onClick={handleSendQuiz}
+                            disabled={sending || !canPublishOrSend || selectedTargetEligibleCount === 0}
+                            className="btn-primary"
+                            style={{ justifyContent: 'center', fontSize: 12.5, opacity: (canPublishOrSend && selectedTargetEligibleCount > 0) ? 1 : 0.5 }}
+                          >
+                            {sending ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
+                            Send Reading + Reflection + Flow ({selectedTargetEligibleCount})
+                          </button>
+                        )}
+
+                        <Link href="/groups" className="btn-ghost" style={{ justifyContent: 'center', fontSize: 12, textDecoration: 'none' }}>
+                          <Layers size={12} /> Manage Custom Groups &amp; Send Files →
+                        </Link>
+                      </div>
                     )}
 
                     {isFutureDate && (
@@ -507,7 +659,7 @@ export default function SchedulePage() {
                       </div>
                     )}
 
-                    {!isAlreadySent && questionCount > 0 && (
+                    {!anySentToday && questionCount > 0 && (
                       <button onClick={handleClearAll} disabled={clearingAll} className="btn-ghost"
                         style={{ justifyContent: 'center', fontSize: 13, color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}>
                         {clearingAll ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Trash2 size={13} />}
