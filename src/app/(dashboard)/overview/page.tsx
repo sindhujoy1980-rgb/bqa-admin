@@ -52,10 +52,15 @@ function StatCard({ icon: Icon, label, value, sub, color, href }: {
 type GospelReading = {
   liturgical_day: string;
   gospel: string;
+  gospel_ref?: string;
   gospel_theme: string;
   gospel_text?: string;
-  reflection_hi?: string;
-  reflection_en?: string;
+  gospel_ref_hi?: string;
+  gospel_ref_roman?: string;
+  gospel_text_hi?: string;
+  gospel_text_roman?: string;
+  source_en?: string;
+  source_hi?: string;
 };
 
 export default function OverviewPage() {
@@ -129,7 +134,7 @@ export default function OverviewPage() {
 
   async function handleSendUnsent() {
     setSendingUnsent(true);
-    const t = toast.loading("Sending today's Gospel Reading + Reflection + Flow to unsent users...");
+    const t = toast.loading("Sending today's Catholic Gospel Reading + Quiz Flow to unsent users...");
     try {
       const res = await fetch('/api/send-quiz', {
         method: 'POST',
@@ -152,8 +157,15 @@ export default function OverviewPage() {
 
   const dateLabel = formatDateLabelIST();
 
+  const todayStr = getTodayIST();
+  const todayQuizMeta = stats?.recentQuizzes?.find(q => q.quiz_date === todayStr);
+  const todayMaxQ = Math.max(
+    (todayQuizMeta?.question_stats?.approved ?? 0) + (todayQuizMeta?.question_stats?.pending ?? 0),
+    1,
+  );
+
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 1280, margin: '0 auto' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 32, flexWrap: 'wrap', gap: 16 }}>
         <div>
@@ -206,25 +218,55 @@ export default function OverviewPage() {
               <div style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '1px', color: '#60a5fa', marginBottom: 4 }}>
                 Gospel
               </div>
-              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)', marginBottom: 4 }}>
-                {readings.gospel}
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>
+                {readings.gospel_ref || readings.gospel}
+                {readings.gospel_ref_hi ? ` • ${readings.gospel_ref_hi}` : ''}
+                {readings.gospel_ref_roman ? ` (${readings.gospel_ref_roman})` : ''}
               </div>
               {readings.gospel_theme && (
-                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-sub)', marginBottom: readings.gospel_text ? 6 : 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-sub)', marginBottom: 10 }}>
                   {readings.gospel_theme}
                 </div>
               )}
-              {readings.gospel_text && (
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                  {readings.gospel_text.slice(0, 260)}{readings.gospel_text.length > 260 ? '…' : ''}
-                </div>
-              )}
-              {(readings.reflection_en || readings.reflection_hi) && (
-                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--text-sub)', lineHeight: 1.6 }}>
-                  <span style={{ fontWeight: 700, color: 'var(--amber)' }}>Reflection: </span>
-                  {readings.reflection_en || readings.reflection_hi}
-                </div>
-              )}
+              <div className="grid-lang-3">
+                {readings.gospel_text_hi && (
+                  <div style={{
+                    fontSize: 12.5, color: 'var(--text-sub)', lineHeight: 1.7,
+                    padding: '10px 12px', borderRadius: 9,
+                    background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)',
+                    fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
+                  }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: '#10b981', marginBottom: 4, textTransform: 'uppercase' }}>
+                      हिन्दी (Catholic Bible)
+                    </div>
+                    {readings.gospel_text_hi}
+                  </div>
+                )}
+                {readings.gospel_text_roman && (
+                  <div style={{
+                    fontSize: 12.5, color: 'var(--text-sub)', lineHeight: 1.65,
+                    padding: '10px 12px', borderRadius: 9,
+                    background: 'rgba(99,102,241,0.06)', border: '1px solid rgba(99,102,241,0.2)',
+                  }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--indigo)', marginBottom: 4, textTransform: 'uppercase' }}>
+                      Hindi Transliteration
+                    </div>
+                    {readings.gospel_text_roman}
+                  </div>
+                )}
+                {readings.gospel_text && (
+                  <div style={{
+                    fontSize: 12.5, color: 'var(--text-sub)', lineHeight: 1.65,
+                    padding: '10px 12px', borderRadius: 9,
+                    background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)',
+                  }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--amber)', marginBottom: 4, textTransform: 'uppercase' }}>
+                      English ({readings.source_en || 'NRSVCE'})
+                    </div>
+                    {readings.gospel_text}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div style={{ textAlign: 'center', padding: '16px 0', color: 'var(--text-muted)', fontSize: 13 }}>
@@ -242,7 +284,7 @@ export default function OverviewPage() {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
         }}>
           <div style={{ fontSize: 13, color: 'var(--text)' }}>
-            <strong>{stats!.todayDelivery!.unsentCount} active user(s)</strong> haven&apos;t received today&apos;s Gospel quiz &amp; reflection yet
+            <strong>{stats!.todayDelivery!.unsentCount} active user(s)</strong> haven&apos;t received today&apos;s Catholic Gospel &amp; quiz yet
             <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>
               (Already sent to {stats!.todayDelivery!.sentCount})
             </span>
@@ -250,7 +292,7 @@ export default function OverviewPage() {
           {stats!.todayDelivery!.todayReadyToSend ? (
             <button onClick={handleSendUnsent} disabled={sendingUnsent} className="btn-primary" style={{ fontSize: 12.5 }}>
               {sendingUnsent ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />}
-              Send Reading + Reflection + Flow ({stats!.todayDelivery!.unsentCount})
+              Send Gospel + Quiz Flow ({stats!.todayDelivery!.unsentCount})
             </button>
           ) : (
             <Link href="/questions" className="btn-ghost" style={{ fontSize: 12.5, textDecoration: 'none', color: 'var(--amber)' }}>
@@ -261,12 +303,12 @@ export default function OverviewPage() {
       )}
 
       {/* Stat Cards — all 5 clickable */}
-      <div className="stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 28 }}>
-        <StatCard icon={Users}       label="Total Participants"  value={loading ? '—' : (stats?.totalUsers ?? 0)}        sub={`${stats?.activeUsers ?? 0} active`}        color="#6366f1" href="/participants" />
-        <StatCard icon={BarChart3}   label="Today's Players"    value={loading ? '—' : (stats?.todayParticipants ?? 0)} sub={`Avg score: ${stats?.avgScore ?? 0}/3`}     color="#10b981" href="/leaderboard" />
-        <StatCard icon={Trophy}      label="Perfect Scores"     value={loading ? '—' : (stats?.perfectScores ?? 0)}     sub="3/3 today"                                   color="#f59e0b" href="/leaderboard" />
-        <StatCard icon={CheckSquare} label="Pending Review"     value={loading ? '—' : (stats?.pendingQuestions ?? 0)}  sub="Questions awaiting"                          color="#ef4444" href="/questions" />
-        <StatCard icon={Calendar}    label="Published This Week" value={loading ? '—' : (stats?.publishedThisWeek ?? 0)} sub="Quizzes"                                     color="#8b5cf6" href="/schedule" />
+      <div className="stagger grid-kpi-5" style={{ marginBottom: 28 }}>
+        <StatCard icon={Users}       label="Total Participants"  value={loading ? '—' : (stats?.totalUsers ?? 0)}        sub={`${stats?.activeUsers ?? 0} active`}              color="#6366f1" href="/participants" />
+        <StatCard icon={BarChart3}   label="Today's Players"     value={loading ? '—' : (stats?.todayParticipants ?? 0)} sub={`Avg score: ${stats?.avgScore ?? 0}/${todayMaxQ}`} color="#10b981" href="/leaderboard" />
+        <StatCard icon={Trophy}      label="Perfect Scores"      value={loading ? '—' : (stats?.perfectScores ?? 0)}     sub={`${todayMaxQ}/${todayMaxQ} today`}               color="#f59e0b" href="/leaderboard" />
+        <StatCard icon={CheckSquare} label="Pending Review"      value={loading ? '—' : (stats?.pendingQuestions ?? 0)}  sub="Questions awaiting"                               color="#ef4444" href="/questions" />
+        <StatCard icon={Calendar}    label="Published This Week" value={loading ? '—' : (stats?.publishedThisWeek ?? 0)} sub="Quizzes"                                          color="#8b5cf6" href="/schedule" />
       </div>
 
       {/* Recent Quizzes Table */}
@@ -307,7 +349,9 @@ export default function OverviewPage() {
                         {q.published ? '✅ Published' : '⏳ Draft'}
                       </span>
                     </td>
-                    <td style={{ color: 'var(--green)' }}>{q.question_stats?.approved ?? 0}/3</td>
+                    <td style={{ color: 'var(--green)' }}>
+                      {q.question_stats?.approved ?? 0}/{Math.max((q.question_stats?.approved ?? 0) + (q.question_stats?.pending ?? 0), 1)}
+                    </td>
                     <td>
                       {(q.question_stats?.pending ?? 0) > 0 && (
                         <span style={{ color: 'var(--amber)' }}>{q.question_stats!.pending} pending</span>

@@ -56,21 +56,35 @@ function QuestionCard({ q, onApprove, onReject, onEdit, onDelete }: {
         </span>
       </div>
 
-      {/* Question text */}
+      {/* Question text (Hindi + Roman Transliteration + English) */}
       <div style={{
-        fontSize: 15, fontWeight: 600, color: 'var(--text)', lineHeight: 1.6,
         marginBottom: 16, padding: '12px 16px',
         background: 'rgba(99,102,241,0.06)', borderRadius: 10,
         border: '1px solid rgba(99,102,241,0.12)',
-        fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
       }}>
-        {q.question_text}
+        <div style={{
+          fontSize: 15, fontWeight: 600, color: 'var(--text)', lineHeight: 1.6,
+          fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
+        }}>
+          {q.question_text}
+        </div>
+        {q.question_roman && (
+          <div style={{ fontSize: 13, color: 'var(--indigo)', marginTop: 6, lineHeight: 1.5 }}>
+            🔤 {q.question_roman}
+          </div>
+        )}
+        {q.english_question && (
+          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4, fontStyle: 'italic', lineHeight: 1.5 }}>
+            🇬🇧 {q.english_question}
+          </div>
+        )}
       </div>
 
       {/* Options grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
+      <div className="grid-options" style={{ gap: 8, marginBottom: 16 }}>
         {(['A', 'B', 'C', 'D'] as const).map(opt => {
           const text = q[`option_${opt.toLowerCase()}` as keyof BqaQuestion] as string;
+          const optI18n = q.options_i18n?.[opt];
           const isCorrect = q.correct_answer === opt;
           return (
             <div key={opt} style={{
@@ -78,12 +92,19 @@ function QuestionCard({ q, onApprove, onReject, onEdit, onDelete }: {
               background: isCorrect ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.03)',
               border: `1px solid ${isCorrect ? 'rgba(16,185,129,0.3)' : 'rgba(255,255,255,0.06)'}`,
               color: isCorrect ? '#10b981' : 'var(--text-sub)',
-              fontWeight: isCorrect ? 700 : 400,
               display: 'flex', gap: 8, alignItems: 'flex-start',
               fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif',
             }}>
               <span style={{ fontWeight: 700, minWidth: 18, color: isCorrect ? '#10b981' : 'var(--text-muted)' }}>{opt}.</span>
-              {text}
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: isCorrect ? 700 : 500 }}>{text}</div>
+                {optI18n?.roman && (
+                  <div style={{ fontSize: 11.5, opacity: 0.9, marginTop: 2, fontWeight: 400 }}>{optI18n.roman}</div>
+                )}
+                {optI18n?.en && (
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1, fontWeight: 400, fontStyle: 'italic' }}>{optI18n.en}</div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -110,17 +131,17 @@ function QuestionCard({ q, onApprove, onReject, onEdit, onDelete }: {
 
       {q.explanation && (
         <details style={{ marginBottom: 16 }}>
-          <summary style={{ fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', userSelect: 'none' }}>View explanation</summary>
+          <summary style={{ fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer', userSelect: 'none' }}>View answer feedback note (Hindi / Roman / English)</summary>
           <div style={{ marginTop: 8, padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, fontSize: 13, color: 'var(--text-sub)', lineHeight: 1.7, fontFamily: '"Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif' }}>
-            {q.explanation}
+            <div>{q.explanation}</div>
+            {q.explanation_roman && (
+              <div style={{ marginTop: 6, fontSize: 12, color: 'var(--indigo)' }}>{q.explanation_roman}</div>
+            )}
+            {q.explanation_en && (
+              <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>{q.explanation_en}</div>
+            )}
           </div>
         </details>
-      )}
-
-      {q.english_question && (
-        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16, fontStyle: 'italic' }}>
-          EN: {q.english_question}
-        </div>
       )}
 
       {/* Actions */}
@@ -255,7 +276,7 @@ function QuestionsInner() {
   ];
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1100, margin: '0 auto' }}>
+    <div className="page-pad" style={{ maxWidth: 1100, margin: '0 auto' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
         <div>

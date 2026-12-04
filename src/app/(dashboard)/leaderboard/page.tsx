@@ -8,6 +8,8 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   Cell,
 } from 'recharts';
+import WeeklySummaryPanel from '@/components/WeeklySummaryPanel';
+import { getTodayIST } from '@/lib/date';
 
 type ScoreRow = {
   id: string;
@@ -23,7 +25,8 @@ const RANK_COLORS: Record<number, string> = { 1: '#f59e0b', 2: '#94a3b8', 3: '#b
 const SCORE_COLORS = ['#ef4444', '#f59e0b', '#6366f1', '#10b981'];
 
 export default function LeaderboardPage() {
-  const [date, setDate]       = useState(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate]       = useState(() => getTodayIST());
+  const [tab, setTab]         = useState<'daily' | 'weekly'>('daily');
   const [scores, setScores]   = useState<ScoreRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState<string | null>(null);
@@ -58,11 +61,12 @@ export default function LeaderboardPage() {
   }, [fetchScores]);
 
   const total    = scores.length;
+  const maxDayQ  = scores.reduce((m, s) => Math.max(m, Number(s.score) > 1 ? 3 : 1), 1);
   const avgScore = total ? (scores.reduce((s, r) => s + Number(r.score), 0) / total).toFixed(2) : '0';
-  const perfect  = scores.filter(s => Number(s.score) >= 3).length;
+  const perfect  = scores.filter(s => Number(s.percentage) >= 100 || Number(s.score) >= maxDayQ).length;
 
-  const distData = [0, 1, 2, 3].map(s => ({
-    name: `${s}/3`,
+  const distData = Array.from({ length: maxDayQ + 1 }, (_, s) => ({
+    name: `${s}/${maxDayQ}`,
     count: scores.filter(r => Number(r.score) === s).length,
   }));
 
@@ -70,20 +74,47 @@ export default function LeaderboardPage() {
     phone.length >= 6 ? phone.slice(0, 4) + '****' + phone.slice(-2) : phone;
 
   return (
-    <div style={{ padding: '32px 28px', maxWidth: 1280, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 28, flexWrap: 'wrap', gap: 16 }}>
+    <div className="page-pad" style={{ maxWidth: 1280, margin: '0 auto' }}>
+      <div className="page-header" style={{ marginBottom: 18 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text)', marginBottom: 4 }}>Leaderboard</h1>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Live quiz rankings and score analytics</p>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Daily rankings, weekly winners (6–7/7), and 1-week statistics</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <input type="date" value={date} onChange={e => setDate(e.target.value)}
-            className="glass-input" style={{ padding: '8px 12px', fontSize: 13 }} />
-          <button onClick={fetchScores} disabled={loading} className="btn-ghost" style={{ fontSize: 13 }}>
-            <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
-          </button>
-        </div>
+        {tab === 'daily' && (
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input type="date" value={date} onChange={e => setDate(e.target.value)}
+              className="glass-input" style={{ padding: '8px 12px', fontSize: 13 }} />
+            <button onClick={fetchScores} disabled={loading} className="btn-ghost" style={{ fontSize: 13 }}>
+              <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* View Switcher */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 22, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          onClick={() => setTab('daily')}
+          className={tab === 'daily' ? 'btn-primary' : 'btn-ghost'}
+          style={{ fontSize: 13, padding: '8px 16px' }}
+        >
+          📅 Daily Leaderboard
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('weekly')}
+          className={tab === 'weekly' ? 'btn-primary' : 'btn-ghost'}
+          style={{ fontSize: 13, padding: '8px 16px' }}
+        >
+          🏆 Weekly Winners (6–7/7) &amp; Stats
+        </button>
+      </div>
+
+      {tab === 'weekly' ? (
+        <WeeklySummaryPanel />
+      ) : (
+        <>
 
       {error && (
         <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 20, borderColor: 'rgba(239,68,68,0.35)', color: '#ef4444', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
@@ -93,11 +124,11 @@ export default function LeaderboardPage() {
       )}
 
       {/* Summary stats */}
-      <div className="stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 24 }}>
+      <div className="stagger grid-kpi-5" style={{ marginBottom: 24 }}>
         {[
-          { label: 'Participants', value: total,           color: '#6366f1', icon: '👥' },
-          { label: 'Avg Score',    value: `${avgScore}/3`, color: '#10b981', icon: '📊' },
-          { label: 'Perfect 3/3',  value: perfect,         color: '#f59e0b', icon: '⭐' },
+          { label: 'Participants', value: total,                         color: '#6366f1', icon: '👥' },
+          { label: 'Avg Score',    value: `${avgScore}/${maxDayQ}`,      color: '#10b981', icon: '📊' },
+          { label: `Perfect ${maxDayQ}/${maxDayQ}`, value: perfect,      color: '#f59e0b', icon: '⭐' },
         ].map(({ label, value, color, icon }) => (
           <div key={label} className="stat-card fade-up" style={{ padding: 20 }}>
             <div style={{ fontSize: 24, marginBottom: 8 }}>{icon}</div>
@@ -191,9 +222,13 @@ export default function LeaderboardPage() {
                       <td>
                         <span style={{
                           fontWeight: 800, fontSize: 14,
-                          color: scoreVal >= 3 ? '#10b981' : scoreVal === 2 ? '#6366f1' : scoreVal === 1 ? '#f59e0b' : '#ef4444',
+                          color: scoreVal >= maxDayQ || Number(s.percentage) >= 100
+                            ? '#10b981'
+                            : scoreVal >= 1
+                              ? '#6366f1'
+                              : '#ef4444',
                         }}>
-                          {scoreVal}/3
+                          {scoreVal}/{maxDayQ}
                         </span>
                       </td>
                       <td style={{ color: 'var(--text-sub)' }}>{Math.round(Number(s.percentage))}%</td>
@@ -212,6 +247,8 @@ export default function LeaderboardPage() {
           </div>
         )}
       </div>
+        </>
+      )}
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );

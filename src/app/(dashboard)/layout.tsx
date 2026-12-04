@@ -14,9 +14,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   // Load saved theme
   useEffect(() => {
-    const saved = (localStorage.getItem('bqa-theme') as Theme) || 'dark';
-    setTheme(saved);
-    document.documentElement.setAttribute('data-theme', saved);
+    const t = setTimeout(() => {
+      const saved = (localStorage.getItem('bqa-theme') as Theme) || 'dark';
+      setTheme(saved);
+      document.documentElement.setAttribute('data-theme', saved);
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const toggle = () => {
@@ -42,16 +45,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         <Sidebar />
 
-        <main style={{
-          flex: 1,
-          marginLeft: '248px',
-          transition: 'margin-left 0.28s cubic-bezier(.4,0,.2,1)',
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          position: 'relative',
-          zIndex: 1,
-        }}>
+        <main
+          className="dashboard-main"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            position: 'relative',
+            zIndex: 1,
+          }}
+        >
           {children}
         </main>
 

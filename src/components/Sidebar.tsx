@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react';
 import {
   LayoutDashboard, CheckSquare, Calendar, Trophy, Users,
   PanelLeftClose, PanelLeftOpen, LogOut, ChevronUp, BookOpen,
-  Settings, UserCircle, Sun, Moon, UsersRound, BarChart2, Layers,
+  Settings, UserCircle, Sun, Moon, UsersRound, BarChart2, Layers, Menu, X,
 } from 'lucide-react';
 import { useTheme } from '@/app/(dashboard)/layout';
 
@@ -40,6 +40,9 @@ export default function Sidebar() {
   const router    = useRouter();
   const { theme, toggle } = useTheme();
   const [open, setOpen]             = useState(true);
+  const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
+  const mobileOpen = mobileNavPath === pathname;
+  const setMobileOpen = (next: boolean) => setMobileNavPath(next ? pathname : null);
   const [admin, setAdmin]           = useState<Admin | null>(null);
   const [showAccount, setShowAcc]   = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -49,7 +52,8 @@ export default function Sidebar() {
   }, []);
 
   const initials = admin ? admin.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() : '?';
-  const W = open ? 252 : 64;
+  const showLabels = open || mobileOpen;
+  const W = showLabels ? 252 : 64;
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -58,14 +62,63 @@ export default function Sidebar() {
   }
 
   return (
-    <aside style={{
-      position: 'fixed', top: 0, left: 0, bottom: 0, width: W,
-      transition: 'width 0.28s cubic-bezier(.4,0,.2,1)',
-      background: 'var(--bg-sidebar)',
-      backdropFilter: 'blur(24px)',
-      borderRight: '1px solid var(--border)',
-      display: 'flex', flexDirection: 'column', zIndex: 50, overflow: 'hidden',
-    }}>
+    <>
+      {/* Mobile Top Bar (hidden on desktop >= 1025px via responsive.css) */}
+      <header className="mobile-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            style={{
+              width: 36, height: 36, borderRadius: 9, border: '1px solid var(--border)',
+              background: 'var(--bg-glass)', color: 'var(--text)', cursor: 'pointer',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+          >
+            <Menu size={18} />
+          </button>
+          <Link href="/overview" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'none' }}>
+            <div style={{
+              width: 28, height: 28, borderRadius: 8,
+              background: 'rgba(37,99,235,0.15)', border: '1px solid rgba(37,99,235,0.25)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}>
+              <BookOpen size={14} style={{ color: '#60a5fa' }} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 13.5, color: 'var(--text)', lineHeight: 1.15 }}>Bible Quiz Daily</div>
+              <div style={{ fontSize: 9.5, color: 'var(--text-muted)', lineHeight: 1.2 }}>Catholic Admin Portal</div>
+            </div>
+          </Link>
+        </div>
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label="Toggle theme"
+          style={{
+            width: 34, height: 34, borderRadius: 8, border: '1px solid var(--border)',
+            background: 'var(--bg-glass)', color: theme === 'dark' ? '#fbbf24' : '#3b82f6',
+            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}
+        >
+          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
+      </header>
+
+      {/* Mobile Drawer Backdrop */}
+      <div
+        className={`sidebar-backdrop ${mobileOpen ? 'sidebar-open' : ''}`}
+        onClick={() => setMobileOpen(false)}
+      />
+
+      <aside
+        className={`sidebar-aside ${mobileOpen ? 'sidebar-open' : ''}`}
+        style={{
+          width: W,
+          backdropFilter: 'blur(24px)',
+        }}
+      >
       {/* Ambient glow */}
       <div style={{
         position: 'absolute', top: -60, left: -60, width: 220, height: 220,
@@ -76,14 +129,14 @@ export default function Sidebar() {
       {/* Header */}
       <div style={{
         display: 'flex', alignItems: 'center', flexShrink: 0,
-        padding: open ? '0 12px 0 14px' : '0',
-        justifyContent: open ? 'space-between' : 'center',
+        padding: showLabels ? '0 12px 0 14px' : '0',
+        justifyContent: showLabels ? 'space-between' : 'center',
         height: 58, borderBottom: '1px solid var(--border)',
         position: 'relative', zIndex: 1,
         transition: 'padding 0.28s cubic-bezier(.4,0,.2,1)',
       }}>
-        {open ? (
-          <Link href="/overview" style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none', flex: 1, minWidth: 0 }}>
+        {showLabels ? (
+          <Link href="/overview" onClick={() => setMobileOpen(false)} style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none', flex: 1, minWidth: 0 }}>
             <div style={{ width: 32, height: 32, borderRadius: 9, overflow: 'hidden', flexShrink: 0,
               background: 'rgba(37,99,235,0.15)', border: '1px solid rgba(37,99,235,0.25)',
               display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -95,7 +148,7 @@ export default function Sidebar() {
             </div>
           </Link>
         ) : (
-          <Link href="/overview" style={{ display: 'flex' }}>
+          <Link href="/overview" onClick={() => setMobileOpen(false)} style={{ display: 'flex' }}>
             <div style={{ width: 32, height: 32, borderRadius: 9,
               background: 'rgba(37,99,235,0.15)', border: '1px solid rgba(37,99,235,0.25)',
               display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -104,7 +157,7 @@ export default function Sidebar() {
           </Link>
         )}
 
-        <button onClick={() => setOpen(v => { if (v) setShowAcc(false); return !v; })} title={open ? 'Collapse' : 'Expand'}
+        <button className="sidebar-collapse-btn" onClick={() => setOpen(v => { if (v) setShowAcc(false); return !v; })} title={open ? 'Collapse' : 'Expand'}
           style={{
             width: 28, height: 28, borderRadius: 7, border: '1px solid var(--border)',
             background: 'var(--bg-glass)', cursor: 'pointer',
@@ -113,17 +166,26 @@ export default function Sidebar() {
           }}>
           {open ? <PanelLeftClose size={14} strokeWidth={1.8} /> : <PanelLeftOpen size={14} strokeWidth={1.8} />}
         </button>
+
+        <button
+          type="button"
+          className="sidebar-mobile-close"
+          onClick={() => setMobileOpen(false)}
+          aria-label="Close navigation menu"
+        >
+          <X size={15} />
+        </button>
       </div>
 
       {/* Nav */}
       <nav style={{
         flex: 1, overflowY: 'auto', overflowX: 'hidden',
-        padding: open ? '8px 10px' : '8px 8px',
+        padding: showLabels ? '8px 10px' : '8px 8px',
         position: 'relative', zIndex: 1, scrollbarWidth: 'none',
       }}>
         {NAV.map((sec, si) => (
           <div key={si} style={{ marginBottom: 4 }}>
-            {open ? (
+            {showLabels ? (
               <div style={{
                 fontSize: 9, fontWeight: 700, textTransform: 'uppercase',
                 letterSpacing: '1.2px', color: 'var(--text-muted)',
@@ -137,26 +199,26 @@ export default function Sidebar() {
               const isActive = pathname === item.path || pathname.startsWith(item.path + '/');
               const { Icon } = item;
               return (
-                <Link key={item.path} href={item.path} title={!open ? item.name : undefined}
+                <Link key={item.path} href={item.path} title={!showLabels ? item.name : undefined}
                   style={{
                     display: 'flex', alignItems: 'center',
-                    gap: open ? 10 : 0,
-                    justifyContent: open ? 'flex-start' : 'center',
-                    padding: open ? '8px 10px' : '9px 0',
+                    gap: showLabels ? 10 : 0,
+                    justifyContent: showLabels ? 'flex-start' : 'center',
+                    padding: showLabels ? '8px 10px' : '9px 0',
                     borderRadius: 10, marginBottom: 1,
                     textDecoration: 'none', fontSize: 13, fontWeight: isActive ? 600 : 400,
                     color: isActive ? 'var(--text)' : 'var(--text-muted)',
                     background: isActive
                       ? 'linear-gradient(90deg, rgba(37,99,235,0.16), rgba(37,99,235,0.04))'
                       : 'transparent',
-                    borderLeft: isActive && open ? '2px solid var(--primary)' : '2px solid transparent',
+                    borderLeft: isActive && showLabels ? '2px solid var(--primary)' : '2px solid transparent',
                     transition: 'all 0.15s ease',
                     overflow: 'hidden', whiteSpace: 'nowrap',
                   }}>
                   <Icon size={16} strokeWidth={isActive ? 2 : 1.6}
                     style={{ flexShrink: 0, color: isActive ? 'var(--primary-light)' : 'inherit', transition: 'color 0.15s' }} />
-                  {open && <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</span>}
-                  {open && isActive && (
+                  {showLabels && <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.name}</span>}
+                  {showLabels && isActive && (
                     <div style={{
                       width: 5, height: 5, borderRadius: '50%', flexShrink: 0,
                       background: 'var(--primary)', boxShadow: '0 0 8px rgba(37,99,235,0.9)',
@@ -170,12 +232,12 @@ export default function Sidebar() {
       </nav>
 
       {/* Theme toggle */}
-      <div style={{ padding: open ? '8px 10px' : '8px', borderTop: '1px solid var(--border)', zIndex: 1 }}>
+      <div style={{ padding: showLabels ? '8px 10px' : '8px', borderTop: '1px solid var(--border)', zIndex: 1 }}>
         <button onClick={toggle} title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           style={{
             width: '100%', display: 'flex', alignItems: 'center',
-            gap: open ? 10 : 0, justifyContent: open ? 'flex-start' : 'center',
-            padding: open ? '8px 10px' : '8px 0',
+            gap: showLabels ? 10 : 0, justifyContent: showLabels ? 'flex-start' : 'center',
+            padding: showLabels ? '8px 10px' : '8px 0',
             background: 'transparent', border: '1px solid var(--border)', borderRadius: 10,
             cursor: 'pointer', color: 'var(--text-sub)', fontFamily: 'inherit',
             fontSize: 12.5, fontWeight: 500, transition: 'all 0.15s ease',
@@ -183,13 +245,13 @@ export default function Sidebar() {
           {theme === 'dark'
             ? <Sun size={15} strokeWidth={1.8} style={{ flexShrink: 0, color: '#f59e0b' }} />
             : <Moon size={15} strokeWidth={1.8} style={{ flexShrink: 0, color: '#60a5fa' }} />}
-          {open && (theme === 'dark' ? 'Light Mode' : 'Dark Mode')}
+          {showLabels && (theme === 'dark' ? 'Light Mode' : 'Dark Mode')}
         </button>
       </div>
 
       {/* Account */}
       <div style={{ borderTop: '1px solid var(--border)', flexShrink: 0, position: 'relative', zIndex: 1 }}>
-        {showAccount && open && (
+        {showAccount && showLabels && (
           <div style={{
             position: 'absolute', bottom: '100%', left: 8, right: 8, marginBottom: 6,
             background: 'var(--bg-card)', backdropFilter: 'blur(24px)',
@@ -234,12 +296,12 @@ export default function Sidebar() {
           </div>
         )}
 
-        <button onClick={() => open && setShowAcc(v => !v)}
-          title={!open ? (admin?.name ?? 'Account') : undefined}
+        <button onClick={() => showLabels && setShowAcc(v => !v)}
+          title={!showLabels ? (admin?.name ?? 'Account') : undefined}
           style={{
             width: '100%', display: 'flex', alignItems: 'center',
-            gap: open ? 10 : 0, justifyContent: open ? 'flex-start' : 'center',
-            padding: open ? '11px 14px' : '11px 0',
+            gap: showLabels ? 10 : 0, justifyContent: showLabels ? 'flex-start' : 'center',
+            padding: showLabels ? '11px 14px' : '11px 0',
             background: 'transparent', border: 'none', cursor: 'pointer',
             textAlign: 'left', transition: 'background 0.15s', fontFamily: 'inherit',
           }}>
@@ -249,7 +311,7 @@ export default function Sidebar() {
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 11, fontWeight: 700, color: '#fff',
           }}>{initials}</div>
-          {open && (
+          {showLabels && (
             <>
               <div style={{ flex: 1, overflow: 'hidden', minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -267,5 +329,6 @@ export default function Sidebar() {
         </button>
       </div>
     </aside>
+    </>
   );
 }
